@@ -85,6 +85,11 @@ class MainWindow(ctk.CTk):
         )
         self.btn_ask.grid(row=4, column=0, padx=20, pady=10, sticky="ew")
 
+        self.btn_maintenance = ctk.CTkButton(
+            self.sidebar, text="Mantenimiento", command=self._show_maintenance
+        )
+        self.btn_maintenance.grid(row=5, column=0, padx=20, pady=10, sticky="ew")
+
         # Área de contenido principal
         self.content_frame = ctk.CTkFrame(self, corner_radius=0)
         self.content_frame.grid(row=0, column=1, rowspan=3, sticky="nsew", padx=20, pady=20)
@@ -134,6 +139,42 @@ class MainWindow(ctk.CTk):
         self.ask_result = ctk.CTkTextbox(self.ask_frame, wrap="word")
         self.ask_result.grid(row=2, column=0, columnspan=2, padx=20, pady=(5, 20), sticky="nsew")
         self.ask_result.configure(state="disabled")
+
+        # Vista de Mantenimiento (inicialmente oculta)
+        self.maintenance_frame = ctk.CTkFrame(self.content_frame)
+        self.maintenance_frame.grid_columnconfigure(0, weight=1)
+
+        self.maintenance_label = ctk.CTkLabel(
+            self.maintenance_frame, text="Operaciones de Mantenimiento",
+            font=ctk.CTkFont(size=14, weight="bold")
+        )
+        self.maintenance_label.grid(row=0, column=0, padx=20, pady=(20, 10), sticky="w")
+
+        # Botones de mantenimiento
+        self.btn_validate = ctk.CTkButton(
+            self.maintenance_frame, text="Validar Motor", width=180,
+            command=lambda: self._run_maintenance("validate_engine")
+        )
+        self.btn_validate.grid(row=1, column=0, padx=20, pady=10, sticky="ew")
+
+        self.btn_reindex = ctk.CTkButton(
+            self.maintenance_frame, text="Reindexar Colección", width=180,
+            command=lambda: self._run_maintenance("reindex_collection")
+        )
+        self.btn_reindex.grid(row=2, column=0, padx=20, pady=10, sticky="ew")
+
+        self.btn_clean = ctk.CTkButton(
+            self.maintenance_frame, text="Limpiar Datos Derivados", width=180,
+            command=lambda: self._run_maintenance("clean_derived_data"),
+            fg_color="#C0392B", hover_color="#A93226"
+        )
+        self.btn_clean.grid(row=3, column=0, padx=20, pady=10, sticky="ew")
+
+        # Área de resultado
+        self.maintenance_result = ctk.CTkTextbox(self.maintenance_frame, wrap="word", height=200)
+        self.maintenance_result.grid(row=4, column=0, padx=20, pady=(5, 20), sticky="nsew")
+        self.maintenance_result.configure(state="disabled")
+        self.maintenance_frame.grid_rowconfigure(4, weight=1)
 
         # Área de lista de documentos (scrollable)
         self.doc_list_frame = ctk.CTkScrollableFrame(self.content_frame)
@@ -212,6 +253,42 @@ class MainWindow(ctk.CTk):
         self.progress_bar.set(0.3)
         self.btn_ask_submit.configure(state="disabled")
 
+    def _run_maintenance(self, operation: str):
+        """Ejecutar operación de mantenimiento en hilo separado."""
+        if not self.adapter:
+            return
+
+        op_map = {
+            "validate_engine": self.adapter.validate_engine,
+            "reindex_collection": self.adapter.reindex_collection,
+            "clean_derived_data": self.adapter.clean_derived_data,
+        }
+        op_func = op_map.get(operation)
+        if not op_func:
+            return
+
+        def do_maintenance():
+            try:
+                result = op_func()
+                self._job_queue.put(("maintenance_result", (operation, result)))
+            except Exception as e:
+                self._job_queue.put(("error", str(e)))
+
+        # Deshabilitar botones durante la operación
+        self.btn_validate.configure(state="disabled")
+        self.btn_reindex.configure(state="disabled")
+        self.btn_clean.configure(state="disabled")
+
+        threading.Thread(target=do_maintenance, daemon=True).start()
+        self.status_label.configure(text=f"Ejecutando {operation}...")
+        self.progress_bar.set(0.1)
+
+        # Limpiar resultado anterior
+        self.maintenance_result.configure(state="normal")
+        self.maintenance_result.delete("1.0", "end")
+        self.maintenance_result.insert("1.0", f"Ejecutando {operation}...")
+        self.maintenance_result.configure(state="disabled")
+
     def _process_job_queue(self):
         """Procesar resultados de jobs en hilo principal."""
         try:
@@ -223,6 +300,8 @@ class MainWindow(ctk.CTk):
                     self._display_search_results(data)
                 elif msg_type == "ask_result":
                     self._display_ask_result(data)
+                elif msg_type == "maintenance_result":
+                    self._display_maintenance_result(data)
                 elif msg_type == "error":
                     self._show_error(data)
                 elif msg_type == "job_progress":
@@ -332,10 +411,57 @@ class MainWindow(ctk.CTk):
         self.ask_result.configure(state="disabled")
         self.btn_ask_submit.configure(state="normal")
 
+    def _display_maintenance_result(self, data: tuple):
+        """Mostrar resultado de operación de mantenimiento."""
+        operation, result = data
+        self.maintenance_result.configure(state="normal")
+        self.maintenance_result.delete("1.0", "end")
+
+        if not result.success:
+            self.maintenance_result.insert("1.0", f"Error en {operation}: {result.message}")
+            self.status_label.configure(text=f"Error: {result.message}")
+            self.progress_bar.set(0)
+        else:
+            res_data = result.data or {}
+            output = [f"Operación: {operation}", f"Estado: {'Éxito' if result.success else 'Fallo'}", ""]
+
+            if operation == "validate_engine":
+                output.append("Reporte de validación:")
+                output.append(f"  Integridad SQLite: {res_data.get('integrity_sqlite', 'N/A')}")
+                output.append(f"  Problemas FK: {res_data.get('foreign_key_issues', 0)}")
+                output.append(f"  Coherencia FTS: {'OK' if res_data.get('fts_coherence') else 'FALLA'}")
+                output.append(f"  Docs sin hash: {res_data.get('documents_without_hash', 0)}")
+                output.append(f"  Páginas OCR pendientes: {res_data.get('pending_ocr_pages', 0)}")
+                if res_data.get('quality_distribution'):
+                    output.append("  Calidad páginas:")
+                    for k, v in res_data['quality_distribution'].items():
+                        output.append(f"    {k}: {v}")
+
+            elif operation == "reindex_collection":
+                output.append("Reindexación completada:")
+                output.append(f"  FTS5 rebuild: {res_data.get('fts_rebuild', 'N/A')}")
+                output.append(f"  OCR procesado: {res_data.get('ocr_processed', 'N/A')}")
+                output.append(f"  Validación: {res_data.get('validation', 'N/A')}")
+
+            elif operation == "clean_derived_data":
+                output.append("Limpieza de datos derivados:")
+                output.append(f"  Detalle: {res_data.get('detail', result.message)}")
+
+            self.maintenance_result.insert("1.0", "\n".join(output))
+            self.status_label.configure(text=f"{operation} completado")
+            self.progress_bar.set(1.0)
+
+        self.maintenance_result.configure(state="disabled")
+        # Re-habilitar botones
+        self.btn_validate.configure(state="normal")
+        self.btn_reindex.configure(state="normal")
+        self.btn_clean.configure(state="normal")
+
     def _show_documents(self):
         """Mostrar vista de documentos."""
         self.current_view = "documents"
         self.ask_frame.grid_remove()
+        self.maintenance_frame.grid_remove()
         self.doc_list_frame.grid()
         self.toolbar.grid()
         self._refresh_documents()
@@ -344,6 +470,7 @@ class MainWindow(ctk.CTk):
         """Mostrar vista de búsqueda (enfoca el campo)."""
         self.current_view = "search"
         self.ask_frame.grid_remove()
+        self.maintenance_frame.grid_remove()
         self.doc_list_frame.grid()
         self.toolbar.grid()
         self.search_entry.focus()
@@ -352,6 +479,7 @@ class MainWindow(ctk.CTk):
         """Mostrar vista de jobs."""
         self.current_view = "jobs"
         self.ask_frame.grid_remove()
+        self.maintenance_frame.grid_remove()
         self.doc_list_frame.grid()
         self.toolbar.grid()
         # TODO: Implementar vista de jobs con job_history
@@ -362,8 +490,17 @@ class MainWindow(ctk.CTk):
         self.current_view = "ask"
         self.toolbar.grid_remove()
         self.doc_list_frame.grid_remove()
+        self.maintenance_frame.grid_remove()
         self.ask_frame.grid(row=0, column=0, rowspan=3, sticky="nsew", padx=20, pady=20)
         self.ask_entry.focus()
+
+    def _show_maintenance(self):
+        """Mostrar vista de mantenimiento."""
+        self.current_view = "maintenance"
+        self.toolbar.grid_remove()
+        self.doc_list_frame.grid_remove()
+        self.ask_frame.grid_remove()
+        self.maintenance_frame.grid(row=0, column=0, rowspan=3, sticky="nsew", padx=20, pady=20)
 
     def _show_error(self, message: str):
         """Mostrar error en la UI."""
