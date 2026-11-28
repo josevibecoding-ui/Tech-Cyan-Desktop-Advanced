@@ -11,5 +11,8 @@
       "**/tessdata/**",
       "**/vendor/**"
     ]
-  }
+  },
+  "plugins": [
+    "@dietrichgebert/ponytail"
+  ]
 }

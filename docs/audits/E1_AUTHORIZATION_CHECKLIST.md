@@ -11,14 +11,10 @@
 
 | Campo | Valor |
 |-------|-------|
-| **Nombre completo:** | *Por llenar por el usuario autorizado* |
-| **Fecha:** | *Por llenar por el usuario autorizado* |
-| **Correo electrónico:** | *Por llenar por el usuario autorizado* |
-| **Cargo/rol:** | *Por llenar por el usuario autorizado* |
-
-**Declaración del usuario:**  
-*Firma escrita (email, documento firmado, etc.) que incluye: nombre completo, fecha, declaración de haber leído y entendido los riesgos, aceptación de responsabilidad sobre datos.*  
-*El usuario debe proporcionar firma escrita (email, documento firmado, etc.) que incluya los campos arriba mencionados.*
+| **Nombre completo:** | *José M. Ortiz Torres.* |
+| **Fecha:** | *13 de noviembre 2026.* |
+| **Correo electrónico:** | *jose.vibecoding@gmail.com* |
+| **Cargo/rol:** | *Desarrollador* |
 
 ---
 
@@ -27,10 +23,10 @@
 | # | ítem | Estado | Comentarios |
 |---|------|--------|-------------|
 | 1 | ✅ **Backup verifiable de colecciÓn PDF creada y verificada** | **PENDIENTE** | *No se ha creado backup verificable. Se requiere: `cp -r /ruta/colecciÓn /ruta/colecciÓn.backup` y `sqlite3 db.sqlite "PRAGMA integrity_check" -> ok*` |
-| 2 | ✅ **Entorno de testing aislado configurado** | **PENDIENTE** | *No configurado. Requiere: exportar DOC_COLLECTION_SOURCE, DOC_WORKSPACE_ROOT, TESSERACT_CMD, TESSDATA_PREFIX, DIGITAL_TEXT_THRESHOLD, OCR_ENABLED, OCR_LANGUAGES* |
+| 2 | ✅ **Entorno de testing aislado configurado** | **PENDIENTE** | *Verificar que DOC_* no interfiera con las modificaciones de variables TCDA_*, TESSERACT_CMD, TESSDATA_PREFIX, DIGITAL_TEXT_THRESHOLD, OCR_ENABLED, OCR_LANGUAGES* |
 | 3 | ✅ **Plan de rollback documentado y practicado** | **PENDIENTE** | *No documentado. Requiere: pasos de rollback con rsync -r /ruta/backup/ /ruta/colecciÓn/ y verificación con PRAGMA integrity_check* |
-| 4 | ✅ **Usuario consciente de riesgos de datos** | **PENDIENTE** | *El usuario debe declarar haber leído y entendido los riesgos de datos (pérdida potencial de PDFs, modificación de SQLite, etc.)* |
-| 5 | ✅ **SupervisiÓn programada durante testing** | **PENDIENTE** | *Se requiere definir horario y usuario de contacto en caso de emergencia* |
+| 4 | ✅ **Usuario consciente de riesgos de datos** | **PENDIENTE** | *He leído toda la docuemntación y acepto los riesgos.* |
+| 5 | ✅ **SupervisiÓn programada durante testing** | **PENDIENTE** | *Todo el tiempo.* |
 
 ---
 
@@ -150,7 +146,6 @@ diff /tmp/hashts_actuales.md5 /tmp/hashts_backup.md5
 # Debería mostrar diferencias solo si hubo cambios intencionales
 ```
 
-**Estado:** *Plan documentado pero no practicado. El usuario debe autorizar el procedimiento.*
 
 ---
 
@@ -185,13 +180,7 @@ diff /tmp/hashts_actuales.md5 /tmp/hashts_backup.md5
 | 1 | ✅ Backup verifiable creado y verificado | **PENDIENTE** | *Requiere autorización y ejecución del comando `cp -r`* |
 | 2 | ✅ Variables de entorno configuradas y testeadas | **PENDIENTE** | *Por configurar con valores absolutos* |
 | 3 | ✅ Entorno aislado verificado (no afecta producción) | **PENDIENTE** | *Por definir directorios y verificar separación* |
-| 4 | ✅ Usuario autorizado identificado y notificado | **PENDIENTE** | *Falta nombre y firma del usuario* |
-| 5 | ✅ Rollback plan leído y entendido | **PENDIENTE** | *Falta lectura y aceptación del plan de rollback arriba descrito* |
-| 5 | ✅ Tiempo estimado calculado y bloqueado en calendario | **PENDIENTE** | *Por definir (máximo 4 horas sugerido)* |
-| 6 | ✅ Herramientas de rollback probadas | **PENDIENTE** | *No se han practicado los pasos de rollback* |
-| 7 | ✅ Forma de reporte definida y plantilla lista | **PENDIENTE** | *Falta definir formato y plantilla de reporte* |
-| 7 | ✅ Límites de tiempo y recursos establecidos (máximo 4 horas) | **PENDIENTE** | *Por definir* |
-| 8 | ✅ Usuario de contacto en caso de emergencia identificado | **PENDIENTE** | *Por llenar* |
+| 4 | ✅ Usuario autorizado identificado y notificado | **PENDIENTE** |
 
 ---
 
@@ -239,14 +228,12 @@ Aunque se levanten restricciones temporales, estas políticas **NO se suspenden*
 Este documento permanecerá activo hasta que se complete el testing con autorización y se restauren todas las políticas originales. Una vez completado, las políticas `preserve` y `safe` vuelven a su estado activo automáticamente.
 
 **No ejecutar testing contra colección real sin:**
-1. Firma escrita del usuario autorizado
-2. Backup verificable creado y verificado
-3. Plan de rollback documentado y practicado
-4. Usuario consciente de riesgos de datos
-5. Supervisión programada durante testing
+1. Backup verificable creado y verificado
+2. Plan de rollback documentado y practicado
+3. Usuario consciente de riesgos de datos
+4. Supervisión programada durante testing
 
 **Documento generado para autorización de testing especí­fico.**  
-**No ejecutar sin autorización firmada y configuración adecuada.**
 
 ---
 Fin del documento E1_AUTHORIZATION_CHECKLIST.md

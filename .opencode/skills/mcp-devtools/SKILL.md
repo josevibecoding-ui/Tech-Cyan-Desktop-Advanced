@@ -1,11 +1,18 @@
 ---
 name: mcp-devtools
-description: Desarrolla el MCP local de diagnóstico seguro.
+description: MCP local de diagnóstico (propuesto, no implementado).
 compatibility: opencode
+status: exploratory
+enabled: false
 ---
 
 # mcp-devtools
 
-Cargar solo cuando la tarea corresponda. Leer AGENTS.md y ADRs. Trabajar en español, inspeccionar código real y distinguir existente/propuesto. Hacer cambios pequeños, probar con fixtures temporales y documentar resultados.
+Reglas transversales: ver AGENTS.md.
 
-SDK oficial MCP Python, stdio. Sin run_command genérico. Paths allowlisted, SQLite mode=ro/query_only, tests allowlisted, timeouts, límites de salida y sin secretos. Mantener disabled hasta tests de seguridad.
+Estado: **exploratorio, no cargar en V1**. Ver `MCP_DEVTOOLS_SPEC.md`.
+Camino operativo de diagnóstico: skill `document-engine`, sección "Comandos allowlisted".
+
+Cuando se implemente: SDK oficial MCP Python, stdio, sin `run_command` genérico,
+paths allowlisted, SQLite `mode=ro`/`query_only=ON`, tests allowlisted, timeouts,
+límites de salida, sin secretos. Mantener `enabled:false` hasta superar tests de seguridad.

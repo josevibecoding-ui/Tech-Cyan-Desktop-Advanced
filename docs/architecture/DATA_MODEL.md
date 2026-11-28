@@ -14,7 +14,28 @@
 | audit_log | eventos redactados |
 | schema_migrations | migraciones |
 
-Credenciales fuera de SQLite, en Windows Credential Manager. El esquema final requiere ER y migraciones aprobadas.
+Credenciales fuera de SQLite, en Windows Credential Manager.
+
+## ER SQLite Tech Cyan (diseño Hito 3)
+
+### Tech Cyan SQLite (entidad propuesta)
+- `app_meta`: version/install metadata.
+- `settings`: preferences.
+- `provider_profiles`: non-secret provider configuration.
+- `maintenance_history`: operations history.
+- `backup_history`: backups + verification.
+- `job_history`: job states.
+- `audit_log`: redacted events.
+- `schema_migrations`: migrations.
+
+Credenciales fuera de SQLite (Windows Credential Manager).
+
+## Migraciones SQLite Tech Cyan (diseño Hito 3)
+
+- Usar tabla `schema_migrations` versionada.
+- Migraciones incrementales con estrategia de versionado.
+- Sin migración automática destructiva; cambios de esquema requieren backup verificado y aprobación.
+
 
 ### Motor documental
 Auditoría identificó `documents`, `pages`, `meta`, `artifacts`, `processing_runs` y `pages_fts` (FTS5). No replicar ni modificar desde Tech Cyan directamente.

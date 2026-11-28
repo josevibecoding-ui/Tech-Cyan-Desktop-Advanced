@@ -1,37 +1,10 @@
 ============================= test session starts =============================
-platform win32 -- Python 3.12.5, pytest-9.2.0, pluggy-1.7.0 -- C:\Program Files\Python312\python.exe
-cachedir: .pytest_cache
+platform win32 -- Python 3.12.5, pytest-9.2.0, pluggy-1.7.0
 rootdir: C:\workspace\Tech-Cyan-Desktop-Advanced
 configfile: pyproject.toml
 plugins: anyio-4.16.0
-collecting ... collected 27 items
+collected 30 items
 
-tests/audits/test_engine_isolated.py::test_repository_creation PASSED    [  3%]
-tests/audits/test_engine_isolated.py::test_repository_insert_and_get PASSED [  7%]
-tests/audits/test_engine_isolated.py::test_rebuild_fts_index PASSED      [ 11%]
-tests/audits/test_engine_isolated.py::test_extract_pdf_digital PASSED    [ 14%]
-tests/audits/test_engine_isolated.py::test_extract_pdf_digital_ok_only PASSED [ 18%]
-tests/audits/test_engine_isolated.py::test_ocr_not_available_no_crash PASSED [ 22%]
-tests/audits/test_engine_isolated.py::test_exceptions_are_raisable PASSED [ 25%]
-tests/audits/test_engine_isolated.py::test_invalid_question_error PASSED [ 29%]
-tests/audits/test_engine_isolated.py::test_provider_confirmation_error PASSED [ 33%]
-tests/audits/test_engine_isolated.py::test_scan_collection_with_virtual_source PASSED [ 37%]
-tests/audits/test_engine_isolated.py::test_search_fts_basic PASSED       [ 40%]
-tests/audits/test_engine_isolated.py::test_validate_engine_empty PASSED  [ 44%]
-tests/audits/test_engine_isolated.py::test_validate_collection_path_none PASSED [ 48%]
-tests/audits/test_engine_isolated.py::test_validate_collection_path_valid PASSED [ 51%]
-tests/audits/test_engine_isolated.py::test_detect_collection_source_default_none PASSED [ 55%]
-tests/audits/test_engine_isolated.py::test_detect_workspace_root_default_none PASSED [ 59%]
-tests/audits/test_engine_isolated.py::test_rollback_preserves_previous PASSED [ 62%]
-tests/audits/test_engine_isolated.py::test_models_dataclasses PASSED     [ 66%]
-tests/audits/test_engine_isolated.py::test_digital_text_threshold PASSED [ 70%]
-tests/audits/test_engine_isolated.py::test_tcda_workspace_root_isolated_from_doc_env PASSED [ 74%]
-tests/audits/test_engine_isolated.py::test_tcda_collection_source_isolated_from_doc_env PASSED [ 77%]
-tests/audits/test_engine_isolated.py::test_tcdai_provider_default_mock PASSED [ 81%]
-tests/audits/test_engine_isolated.py::test_tcdai_config_explicit_can_coexist PASSED [ 85%]
-tests/audits/test_engine_isolated.py::test_tcdai_no_tcda_vars_uses_defaults PASSED [ 88%]
-tests/audits/test_engine_isolated.py::test_ocr_environment_restore_after_exception PASSED [ 92%]
-tests/audits/test_engine_isolated.py::test_tcdai_ai_provider_mock_not_activate_api PASSED [ 96%]
-tests/audits/test_engine_isolated.py::test_digital_text_threshold_from_config PASSED [100%]
+tests\audits\test_engine_isolated.py ..............................      [100%]
 
-============================= 27 passed in 1.68s ==============================
+============================= 30 passed in 1.70s ==============================

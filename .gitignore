@@ -1,20 +1,36 @@
-.venv/
+# Python
 __pycache__/
 *.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
+
+# Testing
 .pytest_cache/
-.ruff_cache/
-.mypy_cache/
 .coverage
 htmlcov/
+coverage.xml
+
+# Linting / tipado
+.mypy_cache/
+.ruff_cache/
+
+# Build
 build/
 dist/
+
+# Organización local (si no se versiona)
+organized_files/
+
+# Entorno y secretos
 .env
 .env.*
 !.env.example
-*.db
-*.sqlite
-*.sqlite3
-*.log
-logs/
-runtime/
-test_results*.txt
+*.key
+*.pem
+credentials.*
+
+# SO
+Thumbs.db
+.DS_Store

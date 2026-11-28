@@ -419,137 +419,41 @@ class DocumentEngineAdapter:
 
 
     def get_engine_status(self) -> OperationResult:
-
-
-
-        """Retorna estado consolidado del motor (BD, configuración, OCR, salud operación)."""
-
-
-
+        """Retorna estado consolidado del motor (BD, configuracion, OCR, salud operacion)."""
         try:
-
-
-
-            # Conteo de documentos
-
-
-
             dc = self.repo.conn.execute("SELECT COUNT(*) FROM documents").fetchone()[0]
-
-
-
-            # Conteo de páginas
-
-
-
             pc = self.repo.conn.execute("SELECT COUNT(*) FROM pages").fetchone()[0]
-
-
-
-            # Páginas con texto útil
-
-
-
             pw = self.repo.conn.execute(
-
-
-
                 "SELECT COUNT(*) FROM pages WHERE text IS NOT NULL AND LENGTH(TRIM(text)) > 0"
-
-
-
             ).fetchone()[0]
-
-
-
-            # Índice FTS5
-
-
-
             fts = self.repo.conn.execute("SELECT COUNT(*) FROM pages_fts").fetchone()[0]
-
-
-
-            # Tesseract disponible
-
-
-
             oa = is_available()
-
-
-
-            # Configuración actual
-
-
-
             cr = self._get_tcda_collection_root()
-
-
-
-            return OperationResult.success_result(
-
-
-
-                "Estado del motor consultado",
-
-
-
-                {
-
-
-
-                    "documents_total": dc,
-
-
-
-                    "pages_total": pc,
-
-
-
-                    "pages_with_text": pw,
-
-
-
-                    "fts_index_rows": fts,
-
-
-
-                    "ocr_available": oa,
-
-
-
-                    "provider_mode": self.provider_mode,
-
-
-
-                    "collection_root": cr or None,
-
-
-
-                    "tesseract_available": oa,
-
-
-
-                },
-
-
-
+            status = EngineStatusDTO(
+                documents_total=dc,
+                pages_total=pc,
+                pages_with_text=pw,
+                fts_index_rows=fts,
+                ocr_available=oa,
+                provider_mode=self.provider_mode,
+                collection_root=cr or None,
+                workspace_root=get_config().workspace_root,
             )
-
-
-
+            return OperationResult.success_result(
+                "Estado del motor consultado",
+                {
+                    "documents_total": status.documents_total,
+                    "pages_total": status.pages_total,
+                    "pages_with_text": status.pages_with_text,
+                    "fts_index_rows": status.fts_index_rows,
+                    "ocr_available": status.ocr_available,
+                    "provider_mode": status.provider_mode,
+                    "collection_root": status.collection_root,
+                    "workspace_root": status.workspace_root,
+                },
+            )
         except Exception as e:
-
-
-
             return OperationResult.error_result(f"Error consultando estado: {e}", str(e))
-
-
-
-
-
-
-
     # ------------------------------------------------------------------
 
 

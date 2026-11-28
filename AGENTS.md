@@ -1,9 +1,11 @@
 # AGENTS.md — Tech Cyan Desktop Advanced
 
-Idioma: español. Entorno: Windows 11 x64, PowerShell 7 (WSL alternativo). Sin rutas absolutas de equipo.
+Idioma: español. Entorno: Windows 11 x64, PowerShell 7 (WSL alternativo).
+Sin rutas absolutas de equipo. Reportes y commits en español.
 
 ## Decisiones confirmadas (no re-preguntar; detalle en docs/adr/)
-`preserve` · `embedded` · `safe` · PDF originales solo lectura · dos SQLite separadas · sin nube/sync · sin embeddings.
+`preserve` · `embedded` · `safe` · PDF originales solo lectura · dos SQLite separadas ·
+sin nube/sync · sin embeddings.
 
 ## Flujo de trabajo
 1. Inspecciona (estructura, git, dependencias, tests) antes de editar.
@@ -14,10 +16,128 @@ Idioma: español. Entorno: Windows 11 x64, PowerShell 7 (WSL alternativo). Sin r
 
 ## Fronteras
 - UI → servicios → `DocumentEngineAdapter` → motor. Nunca SQL, HTTP ni CLI desde UI.
-- Secretos solo en Windows Credential Manager. A IA: solo evidencia limitada y autorizada, nunca documentos completos. Sin fallback silencioso.
-- Destructivo: backup verificable → confirmación → staging → validación. Si el backup falla, abortar.
+- Secretos solo en Windows Credential Manager. A IA: solo evidencia limitada y autorizada,
+  nunca documentos completos. Sin fallback silencioso.
+- Destructivo: backup verificable → confirmación → staging → validación.
+  Si el backup falla, abortar.
 - Tests solo con `tmp_path` y PDFs sintéticos; nunca contra colección real.
 
+## Entorno PowerShell 7 (Windows 11 x64)
+- Shell primario: PowerShell 7 (`pwsh`). WSL Bash solo como alternativa explícita.
+- Rutas relativas al repo; nunca `C:\Users\<nombre>\...` en scripts, docs ni commits.
+- Comandos en formato PowerShell: `Get-ChildItem`, `Select-String`, `Copy-Item`,
+  `Move-Item`, `Get-Content`. No mezclar sintaxis Bash (`ls -la`, `grep`, `sed`, `awk`)
+  salvo en bloque marcado explícitamente como `bash` para WSL.
+- Nombres reservados Windows: `CON`, `PRN`, `AUX`, `NUL`, `COM1-9`, `LPT1-9`,
+  `None`, `null`, `.` — renombrar antes de crear/mover; nunca commitear.
+- Rutas > 260 chars: preferir `\\?\` o acortar; documentar en el reporte.
+- Encoding: UTF-8 sin BOM por defecto. CRLF solo si el archivo ya lo usa.
+
+## Optimización de recursos (contexto, tokens, tiempo)
+- Leer solo archivos/rangos relevantes a la tarea. No cargar el repo entero.
+- Cargar skills bajo demanda; máximo 2 skills por tarea.
+- Tests focalizados (`pytest -k`, `-m isolated`) antes de la suite completa.
+- Medir antes de optimizar. No añadir dependencias ni abstracciones prematuras.
+- Cachear resultados de reconocimiento (`git status`, `pytest --collect-only`)
+  durante la sesión; no repetirlos sin motivo.
+- Context7/GitHub MCP solo cuando haga falta; no habilitar MCP propio hasta probarlo.
+
+## Evitar redundancias
+- No repetir en el chat lo que ya está en `AGENTS.md`, `README.md` o ADRs:
+  referenciar con ruta y sección.
+- No duplicar boilerplate entre skills. Cada skill define su contrato específico;
+  el flujo común vive aquí, una sola vez.
+- No reescribir archivos completos si un parche quirúrgico basta.
+- Un solo documento canónico por tema:
+  - Estado del proyecto → `BASELINE_PLAN.md` (canónico, 13/11/2026).
+  `PROJECT_STATUS.md` es resumen; `README.md` pendiente de actualizar.
+  - Hitos → `IMPLEMENTATION_ROADMAP.md`.
+  - Testing → `QUALITY_AND_TESTING.md`.
+  - ADRs → `docs/adr/`.
+  - MCP → `MCP_DEVTOOLS_SPEC.md` + `MCP_SETUP.md`.
+- Si dos fuentes se contradicen, **detenerse y pedir decisión**; no elegir en silencio.
+
+## Evitar alucinaciones
+- Distinguir siempre: **existente** (verificado en repo), **propuesto** (en docs
+  pero no implementado), **pendiente** (acordado, sin código).
+- No afirmar que un archivo, función o test existe sin verificarlo
+  (`Test-Path`, `Select-String`, `git ls-files`, `pytest --collect-only`).
+- No inventar rutas, comandos CLI, tablas SQLite ni contratos. Si no se conoce
+  la firma real, usar `python -m pydoc`, `help()` o `inspect.signature`.
+- No presentar propuestas como código existente. Etiquetar borradores como
+  `> BORRADOR — no implementado`.
+- Reportar incertidumbre explícitamente: "no verificado", "pendiente de confirmar".
+- Si una tarea requiere datos que no están en el contexto, pedirlos; no rellenar
+  con suposiciones plausibles.
+
+## Prevención de artefactos innecesarios
+
+### Scripts
+- **No crear `TECH_Cyan-Desktop-*.py` ni `scripts/*.py` si el CLI del motor
+  (`status`, `scan`, `update`, `search`, `ask`, `show`, `rebuild-index`, `ocr`,
+  `validate`) ya cubre la operación.** Preferir CLI o adapter Python.
+- Si el CLI no cubre el caso, el script nuevo debe:
+  1. Llevar en la primera línea `# CLI gap: <descripción>` (o `# CLI coverage: <cmd>`).
+  2. Ser temporal: vivir en `organized_files/scripts/` con fecha, no en raíz.
+  3. Estar referenciado en un ADR o en `PROJECT_STATUS.md`.
+- Prohibido crear `fix_*.patch` sin ADR que lo motive.
+- Antes de crear, revisar `organized_files/` y `docs/adr/` para detectar duplicados.
+- Los scripts existentes que violen esta regla se reportan como deuda en
+  `file-organizer check-status`, no se borran sin autorización.
+
+### Tests
+- **No crear un test si ya existe cobertura equivalente** en `tests/` o en los
+  10 casos críticos de `QUALITY_AND_TESTING.md`.
+- Todo test nuevo debe mapear a un caso crítico, a un ADR o a un issue.
+  Si no mapea a nada, no se crea.
+- Todo test nuevo lleva `@pytest.mark.isolated`. Tests sin marker o con
+  `@pytest.mark.integration` requieren autorización explícita.
+- Prohibido crear directorios de tests paralelos (`tests/audits/`, `tests2/`).
+  Los tests viven en `tests/` (o `tests/fixtures/pdf/` para PDFs sintéticos).
+- Si un test requiere >50 líneas de fixture o >3 mocks, es señal de mal diseño:
+  rediseñar antes de escribir el test.
+
+## Instrucciones que deben mantenerse (no eliminar al editar este archivo)
+- Las cinco decisiones confirmadas.
+- Las cuatro fronteras.
+- El flujo de trabajo de 5 pasos.
+- La regla "no re-preguntar decisiones confirmadas".
+- La regla "reporta solo pruebas realmente ejecutadas".
+- El idioma español y el entorno Windows 11 x64 + PowerShell 7.
+- Las secciones `## Prevención de artefactos innecesarios` y `## Evitar alucinaciones`.
+
 ## Detalles bajo demanda (no cargar por defecto)
-- Arquitectura: `ARCHITECTURE.md` · Motor: `DOCUMENT_ENGINE.md` · Datos: `DATA_MODEL.md` · Remediación: `ENGINE_REMEDIATION_PLAN.md` · Seguridad: `SECURITY.md`.
-- Skills: cargar solo las de la tarea (`testing-quality`, `sqlite-data-safety`, `document-engine-integration`, `python-desktop`, `architecture`, `ai-provider-integration`, `packaging-windows`, `engine-devtools`, `docs-lookup`, `github-ops`).
+- Arquitectura: `ARCHITECTURE.md` · Motor: `DOCUMENT_ENGINE.md` · Datos: `DATA_MODEL.md` ·
+  Remediación: `ENGINE_REMEDIATION_PLAN.md` · Seguridad: `SECURITY.md`.
+- Estado y planificación: `BASELINE_PLAN.md`, `PROJECT_STATUS.md`,
+  `IMPLEMENTATION_ROADMAP.md`, `QUALITY_AND_TESTING.md`.
+- ADRs: `docs/adr/ADR-001-*` … `ADR-006-*`.
+- MCP: `MCP_DEVTOOLS_SPEC.md`, `MCP_SETUP.md`, `REFERENCES.md`.
+
+## Skills (cargar solo los de la tarea; máximo 2 por tarea)
+| Skill | Cuándo cargarlo | Contrato específico (no repetido en AGENTS.md) |
+|---|---|---|
+| `file-organizer` | Tras cerrar fase o cuando haya archivos sueltos | Organización de archivos, `.gitignore`, artefactos, licencias, validación de ADRs |
+| `testing-quality` | Al diseñar o ejecutar pruebas | Pirámide, 10 casos críticos, marker `isolated`, handoff a `file-organizer` |
+| `document-engine` | Al tocar el motor o su adapter | 12 contratos de `DocumentEngineAdapter`, 4 capas, 8 riesgos, comandos `mode=ro` |
+| `sqlite-data-safety` | Al diseñar esquema, migraciones o backups | Dos DB, PRAGMAs, `schema_migrations`, backup verificable |
+| `packaging-windows` | Al preparar PyInstaller onedir | ADR-006 (AGPL PyMuPDF), Tesseract, `--add-data`, `--collect-all`, onedir limpio |
+| `ai-provider-integration` | Al implementar IA o credenciales | 6 contratos (`Provider`…`ResponseNormalizer`), Mock explícito, sin fallback silencioso |
+| `external-tools` | Dudas de API externa o tareas git/gh | `pydoc`/`inspect.signature`; `git`/`gh` de solo lectura; sin tokens en logs |
+
+Skill exploratorio (no cargar en V1): `mcp-devtools` — ver `MCP_DEVTOOLS_SPEC.md`.
+Camino operativo de diagnóstico: skill `document-engine`, sección "Comandos allowlisted".
+
+## Compatibilidad con Ponytail
+Ponytail aplica YAGNI a nivel de código. Pero antes de escribir cualquier
+script nuevo, verificar si el CLI del motor ya cubre la función
+(ver §Prevención de artefactos innecesarios). Si el CLI cubre, no crear script,
+aunque Ponytail sugiera una solución mínima.
+
+## Memoria persistente (Engram)
+- Tras una compactación o reset de contexto: llamar `mem_context` para
+  recuperar el estado de la sesión antes de continuar.
+- Guardar proactivamente con `mem_save` tras trabajo significativo:
+  decisiones tomadas, hallazgos de auditoría, rutas confirmadas, riesgos
+  aceptados.
+- No guardar secretos, tokens ni rutas absolutas de usuario.

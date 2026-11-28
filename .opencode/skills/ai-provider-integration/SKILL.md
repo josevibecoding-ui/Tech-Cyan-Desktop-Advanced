@@ -1,11 +1,33 @@
 ---
 name: ai-provider-integration
-description: Implementa proveedores IA, credenciales y fallback controlado.
+description: Proveedores IA, credenciales y fallback explícito (ADR-005).
 compatibility: opencode
 ---
 
 # ai-provider-integration
 
-Cargar solo cuando la tarea corresponda. Leer AGENTS.md y ADRs. Trabajar en español, inspeccionar código real y distinguir existente/propuesto. Hacer cambios pequeños, probar con fixtures temporales y documentar resultados.
+Reglas transversales: ver AGENTS.md.
 
-Provider/Registry/Manager/CredentialStore/FallbackPolicy. Mock explícito. Credenciales en Windows Credential Manager. Enviar solo evidencia limitada y autorizada. Nunca fallback silencioso.
+## Contratos
+`Provider`, `ProviderRegistry`, `ProviderManager`, `CredentialStore`,
+`FallbackPolicy`, `ResponseNormalizer`. DTO estructurados; errores tipados.
+
+## Mock
+`MockProvider` debe declarar `synthesized: false` en la respuesta.
+Nunca finge síntesis real.
+
+## Credenciales
+Solo Windows Credential Manager. Nunca en SQLite ni logs.
+Variables de entorno solo para sesión actual.
+
+## Evidencia
+Solo fragmentos limitados y autorizados. Nunca documentos completos.
+Distinguir `citation_id` (válido), `reference_text` (real) y
+`semantic_support` (soporte semántico).
+
+## Fallback
+Nunca silencioso. Si el primario falla: registrar, notificar, mostrar
+proveedor/modelo usado.
+
+## Tests
+Cubrir casos críticos 7, 8, 10 de `QUALITY_AND_TESTING.md`. Ver `testing-quality`.

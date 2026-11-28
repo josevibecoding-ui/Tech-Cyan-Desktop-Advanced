@@ -1,4 +1,12 @@
+> **Nota de nomenclatura:** la numeración interna de esta tabla (0, 1, 2, 2.5, …)
+> es histórica. La numeración canónica de hitos es la de `IMPLEMENTATION_ROADMAP.md` (0–8).
+> Mapeo: Fase 0→0, E1→1, E2→2, E2.5(Adapter)→2, Fase 4→3, Fase 5→4, Fase 6→5,
+> Fase 7→6, Fase 8→7, Fase 9→8.
+
 # Línea Base de Planificación - Tech Cyan Desktop Advanced
+
+- Estado del proyecto → `BASELINE_PLAN.md` (canónico, 13/11/2026).
+  `PROJECT_STATUS.md` es un resumen; `README.md` está pendiente de actualizar.
 
 ## Estado Actual (a 13/11/2026)
 
