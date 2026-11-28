@@ -12,10 +12,12 @@ dependencies = [
     "pytesseract>=0.3.13",
     "pymupdf>=1.24",
     "Pillow>=10.0",
+    "customtkinter>=5.2",
 ]
 
 [project.scripts]
 documental = "documental.cli:main"
+tech-cyan = "tech_cyan.app:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

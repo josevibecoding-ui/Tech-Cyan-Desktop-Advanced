@@ -1,0 +1,1 @@
+"""UI CustomTkinter para Tech Cyan Desktop Advanced."""

@@ -1,0 +1,1 @@
+"""Tech Cyan Desktop Advanced - Aplicación principal."""
