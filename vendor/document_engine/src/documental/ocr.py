@@ -11,6 +11,7 @@ Reglas:
 import io
 import logging
 import os
+import sys
 from pathlib import Path
 from threading import Lock
 from typing import Any, Dict, List, Optional, Tuple
@@ -63,6 +64,10 @@ def _configure() -> bool:
     - No dejar pytesseract.pytesseract.tesseract_cmd modificado permanentemente.
     - Proteger llamadas simultáneas con lock.
     - Restaurar estado exacto aunque ocurra una excepción.
+
+    En modo PyInstaller frozen (sys.frozen), usa rutas empaquetadas:
+    - tesseract.exe en sys._MEIPASS / tesseract.exe
+    - tessdata en sys._MEIPASS / tessdata
     """
     global _configured, _available
     with _configure_lock:
@@ -73,22 +78,29 @@ def _configure() -> bool:
         config = get_config()
         snapshot = _snapshot_environment()
 
+        # Detectar modo PyInstaller frozen y usar rutas empaquetadas
+        frozen_tesseract_cmd = None
+        frozen_tessdata_prefix = None
+        if getattr(sys, 'frozen', False):
+            base = Path(getattr(sys, '_MEIPASS', Path(sys.executable).parent))
+            frozen_tesseract_cmd = base / 'tesseract.exe'
+            frozen_tessdata_prefix = base / 'tessdata'
+            logger.info(f"Modo frozen detectado: tesseract={frozen_tesseract_cmd}, tessdata={frozen_tessdata_prefix}")
+
         try:
             import pytesseract
 
-            # Establecer Tesseract CMD de forma local y restaurar después
+            # Establecer Tesseract CMD: prioridad frozen > config > default
+            tesseract_cmd = frozen_tesseract_cmd or (config.tesseract_cmd if config.tesseract_cmd else None)
             tesseract_changed = False
-            if config.tesseract_cmd and Path(config.tesseract_cmd).exists():
-                # Establecer temporalmente para esta operación
-                pytesseract.pytesseract.tesseract_cmd = str(config.tesseract_cmd)
+            if tesseract_cmd and Path(tesseract_cmd).exists():
+                pytesseract.pytesseract.tesseract_cmd = str(tesseract_cmd)
                 tesseract_changed = True
 
-            # Establecer TESSDATA_PREFIX de forma temporal SOLO para esta operación
-            # NO escribir en os.environ permanentemente.
-            # Nota: pytesseract lee os.environ["TESSDATA_PREFIX"], así que lo
-            # configuramos temporalmente y luego restauramos.
-            if config.tessdata_prefix:
-                os.environ["TESSDATA_PREFIX"] = str(config.tessdata_prefix)
+            # Establecer TESSDATA_PREFIX: prioridad frozen > config
+            tessdata_prefix = frozen_tessdata_prefix or (config.tessdata_prefix if config.tessdata_prefix else None)
+            if tessdata_prefix and Path(tessdata_prefix).exists():
+                os.environ["TESSDATA_PREFIX"] = str(tessdata_prefix)
 
             # Comprobación real de disponibilidad
             _ = str(pytesseract.get_tesseract_version())

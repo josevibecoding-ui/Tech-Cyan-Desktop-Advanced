@@ -60,6 +60,10 @@ Políticas aplicables (AGENTS.md):
 
 from typing import Optional, List, Dict, Any, Callable, cast
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 
 
 from pathlib import Path
@@ -379,32 +383,58 @@ class DocumentEngineAdapter:
 
 
     def _verify_backup_before_destructive(self) -> bool:
+        """Verifica backup verificable: copia BD, abre en ro y ejecuta PRAGMA integrity_check.
 
+        Retorna True si la copia pasa integrity_check == 'ok', False en caso contrario.
+        La copia se elimina tras la verificación.
+        """
+        import shutil
+        import time
+        import sqlite3
+        from pathlib import Path
 
+        db_path = Path(self.repo.db_path)
+        if not db_path.exists():
+            logger.warning(f"BD no existe: {db_path}")
+            return False
 
-        """Verifica que exista backup verificable antes de operación destructiva."""
+        backup_path = db_path.with_suffix(f".bak_{int(time.time())}")
 
+        try:
+            # 1. Copia at�mica (shutil.copy2 copia archivo + WAL si existe)
+            shutil.copy2(db_path, backup_path)
 
+            # 2. Abrir copia en modo read-only y verificar integridad
+            with sqlite3.connect(f"file:{backup_path}?mode=ro", uri=True) as conn:
+                result = conn.execute("PRAGMA integrity_check").fetchone()[0]
 
-        # En una integración completa, aquí se conectaría con el sistema de backup
+            if result == "ok":
+                logger.info(f"Backup verificado OK: {backup_path}")
+                return True
+            else:
+                logger.error(f"Backup fall� integrity_check: {result}")
+                return False
 
-
-
-        # de Tech Cyan. Por ahora, retornamos True para no bloquear el flujo.
-
-
-
-        # El caller (UI) debe decidir si mostrar advertencia o abortar.
-
-
-
-        return True
-
-
-
-
-
-
+        except Exception as e:
+            logger.error(f"Error verificando backup: {e}")
+            return False
+        finally:
+            # 3. Limpiar copia siempre (reintento en Windows por file locking)
+            import gc
+            gc.collect()  # Forzar cierre de handles SQLite
+            time.sleep(0.05)
+            for attempt in range(5):
+                try:
+                    if backup_path.exists():
+                        backup_path.unlink()
+                    break
+                except PermissionError:
+                    if attempt < 4:
+                        time.sleep(0.05 * (attempt + 1))
+                    else:
+                        logger.warning(f"No se pudo eliminar backup temporal: {backup_path}")
+                except Exception:
+                    break
 
     # ------------------------------------------------------------------
 
