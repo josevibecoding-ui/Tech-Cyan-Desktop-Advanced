@@ -29,6 +29,7 @@ Rama recomendada: `agente_documental_nuevo`. CLI: status, scan, update, search, 
 - Hito 5 (UI base): CustomTkinter app mínima con MainWindow, lista documentos, búsqueda, barra estado + jobs (entry point `tech-cyan`).
 - Hito 6 (Investigación IA y proveedores): Proveedores mock/api integrados en motor + UI "Preguntar" con evidencia y citas (entry point `ask_document_question`).
 - Hito 7 (Mantenimiento seguro): UI "Mantenimiento" con Validar Motor, Reindexar Colección, Limpiar Datos Derivados integrados con adapter (validate_engine, reindex_collection, clean_derived_data).
+- Hito 8 (QA, licencias y PyInstaller onedir): Build onedir funcional con tech-cyan.exe + documental.exe, Tesseract OCR bundled, licencias AGPL/BSD/Apache incluidas, spec `TechCyanDesktopAdvanced.spec`.
 
 ## Próximos pasos
 Ver `BASELINE_PLAN.md` para dependencias y estimaciones.
