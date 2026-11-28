@@ -27,6 +27,7 @@ Rama recomendada: `agente_documental_nuevo`. CLI: status, scan, update, search, 
 - Hito 3 (SQLite Tech Cyan): diseno de migraciones registrado (`docs/architecture/DATA_MODEL.md`).
 - Hito 4 (Servicios y Jobs): arquitectura jobs + esquema `job_history` + `run_job` integrado + test integración.
 - Hito 5 (UI base): CustomTkinter app mínima con MainWindow, lista documentos, búsqueda, barra estado + jobs (entry point `tech-cyan`).
+- Hito 6 (Investigación IA y proveedores): Proveedores mock/api integrados en motor + UI "Preguntar" con evidencia y citas (entry point `ask_document_question`).
 
 ## Próximos pasos
 Ver `BASELINE_PLAN.md` para dependencias y estimaciones.

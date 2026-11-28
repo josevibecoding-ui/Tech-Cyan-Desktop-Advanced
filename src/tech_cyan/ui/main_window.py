@@ -80,6 +80,11 @@ class MainWindow(ctk.CTk):
         )
         self.btn_jobs.grid(row=3, column=0, padx=20, pady=10, sticky="ew")
 
+        self.btn_ask = ctk.CTkButton(
+            self.sidebar, text="Preguntar", command=self._show_ask
+        )
+        self.btn_ask.grid(row=4, column=0, padx=20, pady=10, sticky="ew")
+
         # Área de contenido principal
         self.content_frame = ctk.CTkFrame(self, corner_radius=0)
         self.content_frame.grid(row=0, column=1, rowspan=3, sticky="nsew", padx=20, pady=20)
@@ -106,6 +111,29 @@ class MainWindow(ctk.CTk):
             self.toolbar, text="Buscar", width=80, command=self._on_search
         )
         self.btn_search_action.grid(row=0, column=2, padx=5, pady=5)
+
+        # Vista de Preguntar (inicialmente oculta)
+        self.ask_frame = ctk.CTkFrame(self.content_frame)
+        self.ask_frame.grid_columnconfigure(0, weight=1)
+        self.ask_frame.grid_rowconfigure(2, weight=1)
+
+        self.ask_label = ctk.CTkLabel(
+            self.ask_frame, text="Haz una pregunta sobre tus documentos",
+            font=ctk.CTkFont(size=14, weight="bold")
+        )
+        self.ask_label.grid(row=0, column=0, padx=20, pady=(20, 10), sticky="w")
+
+        self.ask_entry = ctk.CTkTextbox(self.ask_frame, height=80)
+        self.ask_entry.grid(row=1, column=0, padx=20, pady=5, sticky="ew")
+
+        self.btn_ask_submit = ctk.CTkButton(
+            self.ask_frame, text="Preguntar", width=120, command=self._on_ask
+        )
+        self.btn_ask_submit.grid(row=1, column=1, padx=20, pady=5, sticky="e")
+
+        self.ask_result = ctk.CTkTextbox(self.ask_frame, wrap="word")
+        self.ask_result.grid(row=2, column=0, columnspan=2, padx=20, pady=(5, 20), sticky="nsew")
+        self.ask_result.configure(state="disabled")
 
         # Área de lista de documentos (scrollable)
         self.doc_list_frame = ctk.CTkScrollableFrame(self.content_frame)
@@ -166,6 +194,24 @@ class MainWindow(ctk.CTk):
         self.status_label.configure(text=f"Buscando: {query}...")
         self.progress_bar.set(0.3)
 
+    def _on_ask(self):
+        """Enviar pregunta al motor documental."""
+        question = self.ask_entry.get("1.0", "end").strip()
+        if not question or not self.adapter:
+            return
+
+        def do_ask():
+            try:
+                result = self.adapter.ask_document_question(question)
+                self._job_queue.put(("ask_result", result))
+            except Exception as e:
+                self._job_queue.put(("error", str(e)))
+
+        threading.Thread(target=do_ask, daemon=True).start()
+        self.status_label.configure(text="Procesando pregunta...")
+        self.progress_bar.set(0.3)
+        self.btn_ask_submit.configure(state="disabled")
+
     def _process_job_queue(self):
         """Procesar resultados de jobs en hilo principal."""
         try:
@@ -175,6 +221,8 @@ class MainWindow(ctk.CTk):
                     self._display_documents(data)
                 elif msg_type == "search_results":
                     self._display_search_results(data)
+                elif msg_type == "ask_result":
+                    self._display_ask_result(data)
                 elif msg_type == "error":
                     self._show_error(data)
                 elif msg_type == "job_progress":
@@ -241,21 +289,81 @@ class MainWindow(ctk.CTk):
         else:
             self.status_label.configure(text=f"Error en búsqueda: {result.message}")
 
+    def _display_ask_result(self, result: OperationResult):
+        """Mostrar resultado de pregunta con respuesta y citas."""
+        self.ask_result.configure(state="normal")
+        self.ask_result.delete("1.0", "end")
+
+        if not result.success:
+            self.ask_result.insert("1.0", f"Error: {result.message}")
+            self.status_label.configure(text=f"Error: {result.message}")
+            self.progress_bar.set(0)
+        else:
+            data = result.data or {}
+            answer = data.get("answer", "Sin respuesta")
+            evidence = data.get("evidence", [])
+            citations = data.get("citations", {})
+            provider = data.get("provider", "mock")
+            warnings = data.get("warnings", [])
+
+            # Formatear respuesta
+            output = [f"Modo: {provider}", "", answer]
+
+            if evidence:
+                output.append("")
+                output.append("Evidencia:")
+                for e in evidence:
+                    eid = e.get("id", "?")
+                    text = e.get("text", "")[:300]
+                    output.append(f"  [{eid}] {text}")
+
+            if citations.get("invalid"):
+                output.append("")
+                output.append(f"⚠ Citas inválidas: {', '.join(citations['invalid'])}")
+
+            if warnings:
+                output.append("")
+                output.append("Avisos: " + "; ".join(warnings))
+
+            self.ask_result.insert("1.0", "\n".join(output))
+            self.status_label.configure(text="Respuesta generada")
+            self.progress_bar.set(1.0)
+
+        self.ask_result.configure(state="disabled")
+        self.btn_ask_submit.configure(state="normal")
+
     def _show_documents(self):
         """Mostrar vista de documentos."""
         self.current_view = "documents"
+        self.ask_frame.grid_remove()
+        self.doc_list_frame.grid()
+        self.toolbar.grid()
         self._refresh_documents()
 
     def _show_search(self):
         """Mostrar vista de búsqueda (enfoca el campo)."""
         self.current_view = "search"
+        self.ask_frame.grid_remove()
+        self.doc_list_frame.grid()
+        self.toolbar.grid()
         self.search_entry.focus()
 
     def _show_jobs(self):
         """Mostrar vista de jobs."""
         self.current_view = "jobs"
+        self.ask_frame.grid_remove()
+        self.doc_list_frame.grid()
+        self.toolbar.grid()
         # TODO: Implementar vista de jobs con job_history
         self.status_label.configure(text="Vista de jobs - pendiente de implementar")
+
+    def _show_ask(self):
+        """Mostrar vista de preguntar."""
+        self.current_view = "ask"
+        self.toolbar.grid_remove()
+        self.doc_list_frame.grid_remove()
+        self.ask_frame.grid(row=0, column=0, rowspan=3, sticky="nsew", padx=20, pady=20)
+        self.ask_entry.focus()
 
     def _show_error(self, message: str):
         """Mostrar error en la UI."""
