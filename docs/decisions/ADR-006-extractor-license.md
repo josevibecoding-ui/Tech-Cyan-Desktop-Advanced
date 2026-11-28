@@ -48,7 +48,24 @@ Mantener el uso dual actual (PyMuPDF + PyPDF) con la siguiente estrategia:
 2. **Documentar la decisión** en `docs/REFERENCES.md` si es necesario
 3. **Reevaluar si cambian las circunstancias** de distribución o licencia
 
-**Fecha:** 13/11/2026  
+## Estado
+
+**Aceptada** — 13/11/2026  
 **Decisión por:** Equipo de desarrollo Tech Cyan Desktop Advanced  
-**Estado:** Definido (no requiere cambio de código inmediato)
-HEADER
+**Ubicación canónica:** `docs/adr/ADR-006-extractor-license.md`
+
+## Checklist de licencias (cumplimiento en distribución onedir)
+
+| Paquete | Licencia | Archivo en `licenses/` | Acción requerida |
+|---------|----------|------------------------|------------------|
+| PyMuPDF (fitz) | AGPL-3.0 | `AGPL-3.0.txt` | Incluir archivo de licencia; código fuente disponible en repo |
+| PyPDF | BSD-3-Clause | `BSD-3-Clause.txt` | Incluir archivo de licencia |
+| Tesseract OCR | Apache-2.0 | `Apache-2.0.txt` | Incluir archivo de licencia; binario bundling verificado |
+| customtkinter | MIT | (incluida en paquete) | Compatible |
+| Pillow | HPND | (incluida en paquete) | Compatible |
+
+## Notas de cumplimiento
+
+- **AGPL-3.0 (PyMuPDF)**: El código fuente completo está disponible en el repositorio Git. Al distribuir binarios PyInstaller onedir, se incluye `licenses/AGPL-3.0.txt` y se documenta la obligación de ofrecer el código fuente a los usuarios.
+- **BSD-3-Clause / Apache-2.0 / MIT / HPND**: Licencias permisivas, solo requieren incluir el texto de la licencia en la distribución.
+- **Resumen**: `licenses/LICENSES.md` documenta el estado completo.

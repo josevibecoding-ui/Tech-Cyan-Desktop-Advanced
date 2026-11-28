@@ -1,6 +1,9 @@
 # Tech Cyan Desktop Advanced
 
-Documentación base para una aplicación Windows 11 x64 de investigación documental PDF, en español, con Python y CustomTkinter. Este paquete es una especificación inicial, no una implementación funcional.
+Aplicación Windows 11 x64 de investigación documental PDF, en español, con Python y CustomTkinter.
+
+Plan de implementación canónico: `docs/development/BASELINE_PLAN.md` (13/11/2026).
+Estado de hitos: `docs/PROJECT_STATUS.md`.
 
 ## Decisiones confirmadas
 - `preserve`: conservar ubicaciones actuales de colección PDF y base documental; no migrar automáticamente.
