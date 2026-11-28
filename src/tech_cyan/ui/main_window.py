@@ -166,7 +166,8 @@ class MainWindow(ctk.CTk):
         self.btn_clean = ctk.CTkButton(
             self.maintenance_frame, text="Limpiar Datos Derivados", width=180,
             command=lambda: self._run_maintenance("clean_derived_data"),
-            fg_color="#C0392B", hover_color="#A93226"
+            fg_color="#C0392B", hover_color="#A93226",
+            state="disabled"  # No implementado (auditoría 26/11/2026, Must Fix #2)
         )
         self.btn_clean.grid(row=3, column=0, padx=20, pady=10, sticky="ew")
 
@@ -277,7 +278,7 @@ class MainWindow(ctk.CTk):
         # Deshabilitar botones durante la operación
         self.btn_validate.configure(state="disabled")
         self.btn_reindex.configure(state="disabled")
-        self.btn_clean.configure(state="disabled")
+        # btn_clean ya está deshabilitado permanentemente (no implementado)
 
         threading.Thread(target=do_maintenance, daemon=True).start()
         self.status_label.configure(text=f"Ejecutando {operation}...")
@@ -455,7 +456,7 @@ class MainWindow(ctk.CTk):
         # Re-habilitar botones
         self.btn_validate.configure(state="normal")
         self.btn_reindex.configure(state="normal")
-        self.btn_clean.configure(state="normal")
+        # btn_clean permanece deshabilitado (no implementado)
 
     def _show_documents(self):
         """Mostrar vista de documentos."""

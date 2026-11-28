@@ -2614,116 +2614,17 @@ class DocumentEngineAdapter:
 
 
     def clean_derived_data(self) -> OperationResult:
-
-
-
         """Limpiar datos derivados con backup-confirmar-restore.
-
-
-
-
-
-
 
         Patrón: backup → confirmación explícita → staging → limpieza → validación → restore si falla.
 
-
-
+        NOTA: No implementado aún. Ver auditoría 26/11/2026 (Must Fix #2).
         """
-
-
-
-        try:
-
-
-
-            # Verificar backup verificable
-
-
-
-            if not self._verify_backup_before_destructive():
-
-
-
-                return OperationResult.error_result(
-
-
-
-                    "Fallo en verificación de backup. Operación de limpieza abortada.",
-
-
-
-                    "BackupError",
-
-
-
-                )
-
-
-
-
-
-
-
-            # TODO: Implementar patrón completo de limpieza
-
-
-
-            # 1. Backup verificable de BD actual
-
-
-
-            # 2. Confirmación explícita del usuario (handled por UI)
-
-
-
-            # 3. Staging de datos a conservar
-
-
-
-            # 4. Ejecución de limpieza
-
-
-
-            # 5. Validación posterior
-
-
-
-            # 6. Restore si falla
-
-
-
-
-
-
-
-            return OperationResult.success_result(
-
-
-
-                "Limpieza programada (requiere implementación completa)",
-
-
-
-                {"status": "pending_implementation"},
-
-
-
-            )
-
-
-
-        except Exception as e:
-
-
-
-            return OperationResult.error_result(f"Error en clean_derived_data: {e}", str(e))
-
-
-
-
-
-
+        return OperationResult.error_result(
+            "Función no implementada: clean_derived_data requiere patrón backup→confirm→staging→limpieza→validación→restore. "
+            "Ver auditoría 26/11/2026, Must Fix #2.",
+            "NotImplementedError"
+        )
 
     # ------------------------------------------------------------------
 
