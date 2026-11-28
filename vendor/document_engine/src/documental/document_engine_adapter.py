@@ -58,7 +58,7 @@ Políticas aplicables (AGENTS.md):
 
 
 
-from typing import Optional, List, Dict, Any, cast
+from typing import Optional, List, Dict, Any, Callable, cast
 
 
 
@@ -409,6 +409,23 @@ class DocumentEngineAdapter:
     # ------------------------------------------------------------------
 
 
+
+    def run_job(self, operation: Callable[[], OperationResult], job_id: str) -> OperationResult:
+        """Ejecuta una operacion como job y devuelve su OperationResult, registrando estado en job_history."""
+        import time
+        start = time.time()
+        self.repo.log_job_status(job_id, "running", progress=0.0, current_step="iniciando", elapsed_seconds=0.0)
+        try:
+            result = operation()
+            elapsed = time.time() - start
+            self.repo.log_job_status(job_id, "completed" if result.success else "failed",
+                                     progress=1.0, current_step="finalizado", elapsed_seconds=elapsed,
+                                     error=None if result.success else result.error)
+            return result
+        except Exception as e:
+            elapsed = time.time() - start
+            self.repo.log_job_status(job_id, "failed", progress=1.0, current_step="error", elapsed_seconds=elapsed, error=str(e))
+            raise
 
     # MÉTODO 1: get_engine_status
 

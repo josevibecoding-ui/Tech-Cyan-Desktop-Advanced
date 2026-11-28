@@ -21,9 +21,11 @@ Rama recomendada: `agente_documental_nuevo`. CLI: status, scan, update, search, 
 
 ## Avance reciente
 
+- Hito 1 completado: suite aislada completa pasa (31 tests, 0 failures) — E1 aislamiento TCDA.
 - Hito 2 completado (config TCDA_* aislada verificada).
 - Hito 2.5 (DocumentEngineAdapter): metodos contractuales implementados/verificados.
 - Hito 3 (SQLite Tech Cyan): diseno de migraciones registrado (`docs/architecture/DATA_MODEL.md`).
+- Hito 4 (Servicios y Jobs): arquitectura jobs + esquema `job_history` + `run_job` integrado + test integración.
 
 ## Próximos pasos
 Ver `BASELINE_PLAN.md` para dependencias y estimaciones.

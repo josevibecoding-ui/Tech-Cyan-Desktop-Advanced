@@ -30,6 +30,30 @@ Credenciales fuera de SQLite, en Windows Credential Manager.
 
 Credenciales fuera de SQLite (Windows Credential Manager).
 
+## Esquema SQL para job_history (Propuesto)
+
+```sql
+CREATE TABLE IF NOT EXISTS job_history (
+    job_id TEXT PRIMARY KEY,
+    status TEXT NOT NULL, -- pending, running, completed, failed, cancelled
+    progress REAL DEFAULT 0.0,
+    current_step TEXT,
+    elapsed_seconds REAL DEFAULT 0.0,
+    estimated_total_seconds REAL,
+    error TEXT,
+    extra TEXT, -- Store as JSON string
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+```
+
+### Tech Cyan SQLite
+- `job_history`: historial de jobs/trabajo con estados (pending, running, completed, failed, cancelled).
+
+### Colas y prioridad
+- Cola de tareas por dominio (extraccion, indexacion, OCR, consulta).
+- Prioridad por tipo de job.
+
 ## Migraciones SQLite Tech Cyan (diseño Hito 3)
 
 - Usar tabla `schema_migrations` versionada.

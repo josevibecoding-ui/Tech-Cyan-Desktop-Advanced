@@ -67,6 +67,18 @@ class Repository:
                 pages_extracted INTEGER DEFAULT 0,
                 pages_ocr INTEGER DEFAULT 0,
                 pages_failed INTEGER DEFAULT 0, error_summary TEXT);
+            CREATE TABLE IF NOT EXISTS job_history (
+                job_id TEXT PRIMARY KEY,
+                status TEXT NOT NULL, -- pending, running, completed, failed, cancelled
+                progress REAL DEFAULT 0.0,
+                current_step TEXT,
+                elapsed_seconds REAL DEFAULT 0.0,
+                estimated_total_seconds REAL,
+                error TEXT,
+                extra TEXT, -- Store as JSON string
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            );
         """)
         # Migración ligera: columnas OCR en pages (si faltan en BD existente)
         try:
@@ -234,6 +246,29 @@ class Repository:
         self.conn.commit()
         logger.info(f"Lote: run_id={run_type}, files={files_processed}, pages={pages_extracted}")
         return run_id
+    def log_job_status(self, job_id: str, status: str, progress: float = 0.0, current_step: str = "", elapsed_seconds: float = 0.0, estimated_total_seconds: float = None, error: str = None, extra: dict = None) -> bool:
+        """Registrar o actualizar estado de un job en job_history."""
+        import json
+        extra_json = json.dumps(extra) if extra else None
+        try:
+            self.conn.execute("""
+                INSERT INTO job_history (job_id, status, progress, current_step, elapsed_seconds, estimated_total_seconds, error, extra, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+                ON CONFLICT(job_id) DO UPDATE SET
+                    status=excluded.status,
+                    progress=excluded.progress,
+                    current_step=excluded.current_step,
+                    elapsed_seconds=excluded.elapsed_seconds,
+                    estimated_total_seconds=excluded.estimated_total_seconds,
+                    error=excluded.error,
+                    extra=excluded.extra,
+                    updated_at=datetime('now')
+            """, (job_id, status, progress, current_step, elapsed_seconds, estimated_total_seconds, error, extra_json))
+            self.conn.commit()
+            return True
+        except Exception as e:
+            logger.warning(f"Error registrando job_status {job_id}: {e}")
+            return False
     def commit(self):
         if self.conn: self.conn.commit()
 

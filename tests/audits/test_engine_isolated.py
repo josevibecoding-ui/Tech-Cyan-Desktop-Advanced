@@ -934,3 +934,60 @@ def test_update_collection_orphan_pages_conceptual(temp_repo, temp_dir, tmp_path
     # después de la inserción
     doc_result = temp_repo.get_document(did)
     assert doc_result is not None, "Documento debería existir para verificar gestión de páginas"
+
+
+@pytest.mark.isolated
+def test_run_job_integration(temp_repo, temp_dir, tmp_path):
+    """Test: integración run_job + process_pending_ocr registra estado en job_history."""
+    import pymupdf
+    from pathlib import Path
+    from documental.fingerprint import compute_file_metadata
+    from documental.document_engine_adapter import DocumentEngineAdapter
+
+    # Crear PDF sintético de 1 página
+    original_path = temp_dir / "test_ocr.pdf"
+    doc = pymupdf.open()
+    page = doc.new_page(width=595, height=842)
+    page.insert_text((50, 70), "Texto para OCR")
+    doc.save(str(original_path))
+    doc.close()
+
+    meta = compute_file_metadata(original_path)
+    did = "test-job-ocr-001"
+    temp_repo.insert_document(
+        did, str(original_path), original_path.name,
+        meta["content_sha256"], meta["file_size"], meta["modified_at"], 1
+    )
+    # Insertar página SIN texto (pendiente OCR)
+    temp_repo.insert_page(
+        page_id="pg-job-001",
+        document_id=did,
+        page_number=1,
+        text="",  # vacío -> pendiente OCR
+        extraction_method="digital",
+        quality_status="low",
+        error_message="No digital text"
+    )
+    temp_repo.commit()
+
+    # Instanciar adapter con repo existente (usando db_path)
+    adapter = DocumentEngineAdapter(db_path=temp_repo.db_path)
+    adapter.repo.log_job_status("test-job-1", "pending")  # crear registro
+
+    # Ejecutar process_pending_ocr via run_job
+    job_id = "test-job-1"
+    result = adapter.run_job(lambda: adapter.process_pending_ocr(limit=1), job_id)
+
+    # Verificar resultado de la operación
+    assert result is not None
+    assert hasattr(result, 'success')
+
+    # Verificar que job_history se actualizó
+    job_row = temp_repo.conn.execute(
+        "SELECT status, progress, error FROM job_history WHERE job_id=?", (job_id,)
+    ).fetchone()
+    assert job_row is not None, "job_history debería tener registro"
+    status, progress, error = job_row
+    assert status in ("completed", "failed"), f"Estado final debe ser completed/failed, fue {status}"
+    assert progress == 1.0, "Progreso final debe ser 1.0"
+    adapter.close()
