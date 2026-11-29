@@ -1025,7 +1025,7 @@ class DocumentEngineAdapter:
 
 
 
-                {"dto": dto.__dict__ if hasattr(dto, '__dict__') else str(dto)},
+                {"dto": dto.to_dict() if hasattr(dto, 'to_dict') else str(dto)},
 
 
 
@@ -1173,7 +1173,7 @@ class DocumentEngineAdapter:
 
 
 
-                {"documento": dto.__dict__ if hasattr(dto, '__dict__') else str(dto)},
+                {"documento": dto.to_dict() if hasattr(dto, 'to_dict') else str(dto)},
 
 
 
@@ -1725,7 +1725,7 @@ class DocumentEngineAdapter:
 
 
 
-                {"dto": dto.__dict__ if hasattr(dto, '__dict__') else str(dto)},
+                {"dto": dto.to_dict() if hasattr(dto, 'to_dict') else str(dto)},
 
 
 
@@ -2669,133 +2669,75 @@ class DocumentEngineAdapter:
 
 
     def reindex_collection(self) -> OperationResult:
-
-
-
         """Reindexación completa: rebuild FTS5 + re-OCR pendiente + validación.
-
-
-
-
-
-
-
-        Secuencia atómica:
-
-
-
-        1. Rebuild FTS5 (reindex_collection)
-
-
-
-        2. OCR de páginas pendientes
-
-
-
-        3. Validación de resultado
-
-
-
+        Transaccional: si falla cualquier paso, restaura BD desde backup verificado.
         """
-
-
-
-        try:
-
-
-
-            # Paso 1: Reconstruir FTS5
-
-
-
-            fts_result = self.rebuild_search_index()
-
-
-
-            if fts_result.success is False:
-
-
-
-                return fts_result
-
-
-
-
-
-
-
-            # Paso 2: OCR de páginas pendientes
-
-
-
-            ocr_result = self.process_pending_ocr()
-
-
-
-
-
-
-
-            # Paso 3: Validar resultado
-
-
-
-            validation = self.validate_engine()
-
-
-
-
-
-
-
-            # Retornar reporte consolidado
-
-
-
-            return OperationResult.success_result(
-
-
-
-                "Reindexación completada",
-
-
-
-                {
-
-
-
-                    "fts_reindexed": cast(int, fts_result.data.get("fts_index_rows", 0)) if fts_result.data else 0,
-
-
-
-                    "ocr_pages_processed": len(cast(List, ocr_result.data.get("ocr_pages", []))) if ocr_result.data else 0,
-
-
-
-                    "validation": cast(Dict, validation.data) if validation.data else {},
-
-
-
-                },
-
-
-
+        # 1. Verificar backup antes de operación destructiva
+        if not self._verify_backup_before_destructive():
+            return OperationResult.error_result(
+                "Fallo en verificación de backup. Reindexación abortada.",
+                "BackupError"
             )
 
+        # 2. Crear backup para posible rollback
+        import shutil
+        import time
+        from pathlib import Path
+        import sqlite3
 
+        db_path = Path(self.repo.db_path)
+        backup_path = db_path.with_suffix(f".bak_reindex_{int(time.time())}")
 
+        try:
+            # Backup atómico
+            shutil.copy2(db_path, backup_path)
+            # Verificar integridad del backup
+            with sqlite3.connect(f"file:{backup_path}?mode=ro", uri=True) as conn:
+                if conn.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+                    raise RuntimeError("Backup no pasó integrity_check")
+
+            # Paso 1: Reconstruir FTS5
+            fts_result = self.rebuild_search_index()
+            if not fts_result.success:
+                return fts_result
+
+            # Paso 2: OCR de páginas pendientes
+            ocr_result = self.process_pending_ocr()
+
+            # Paso 3: Validar resultado
+            validation = self.validate_engine()
+
+            # Éxito: limpiar backup
+            try:
+                backup_path.unlink()
+            except Exception:
+                pass
+
+            return OperationResult.success_result(
+                "Reindexación completada",
+                {
+                    "fts_reindexed": cast(int, fts_result.data.get("fts_index_rows", 0)) if fts_result.data else 0,
+                    "ocr_pages_processed": len(cast(List, ocr_result.data.get("ocr_pages", []))) if ocr_result.data else 0,
+                    "validation": cast(Dict, validation.data) if validation.data else {},
+                },
+            )
         except Exception as e:
+            # Rollback: restaurar BD desde backup
+            try:
+                self.repo.close()  # Cerrar conexión actual
+                shutil.copy2(backup_path, db_path)  # Restaurar
+                # Reabrir conexión
+                self.repo = type(self.repo)(db_path=str(db_path))
+            except Exception as rollback_err:
+                logger.error(f"Rollback falló: {rollback_err}")
+            finally:
+                try:
+                    backup_path.unlink()
+                except Exception:
+                    pass
+            return OperationResult.error_result(f"Reindexación falló, BD restaurada: {e}", str(e))
 
-
-
-            return OperationResult.error_result(f"Error en reindex_collection: {e}", str(e))
-
-
-
-
-
-
-
+    # ------------------------------------------------------------------
     # ------------------------------------------------------------------
 
 

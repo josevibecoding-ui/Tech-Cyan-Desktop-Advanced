@@ -299,23 +299,24 @@ class TCDAConfig:
 # Los componentes principales deberían recibir configuración explícita
 # en lugar de depender de esta global, pero mantenemos ella para
 # evitar romper imports existentes de golpe.
-_config_instance: Optional[TCDAConfig] = None
+# Usamos threading.local() para que cada hilo tenga su propia instancia (thread-safe).
+import threading
+_config_local = threading.local()
 
 
 def get_config() -> TCDAConfig:
-    """Obtener la instancia global de configuración TCDA_.
+    """Obtener la instancia de configuración TCDA_ para el hilo actual.
 
     Returns:
-        La configuración global TCDA_. Se crea en el primer llamado.
+        La configuración TCDA_ del hilo actual. Se crea en el primer llamado por hilo.
     """
-    global _config_instance
-    if _config_instance is None:
-        _config_instance = TCDAConfig()
-    return _config_instance
+    if not hasattr(_config_local, 'instance') or _config_local.instance is None:
+        _config_local.instance = TCDAConfig()
+    return _config_local.instance
 
 
 def init_config(config_overrides: Optional[Dict[str, Any]] = None) -> TCDAConfig:
-    """Inicializar (o re-inicializar) la configuración global TCDA_.
+    """Inicializar (o re-inicializar) la configuración TCDA_ para el hilo actual.
 
     Esta función debe usarse en tests y en la entrada principal del proceso
     para asegurar que la configuración está activa y aislada.
@@ -324,11 +325,16 @@ def init_config(config_overrides: Optional[Dict[str, Any]] = None) -> TCDAConfig
         config_overrides: Diccionario con valores para inyección en tests.
 
     Returns:
-        La instancia de TCDAConfig inicializada.
+        La instancia de TCDAConfig inicializada para el hilo actual.
     """
-    global _config_instance
-    _config_instance = TCDAConfig(config_overrides=config_overrides)
-    return _config_instance
+    _config_local.instance = TCDAConfig(config_overrides=config_overrides)
+    return _config_local.instance
+
+
+def clear_config() -> None:
+    """Limpiar la configuración del hilo actual (útil para tests)."""
+    if hasattr(_config_local, 'instance'):
+        _config_local.instance = None
 
 
 # Alias para compatibilidad con imports existentes de "from documental.config import X"

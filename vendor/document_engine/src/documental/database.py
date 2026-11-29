@@ -130,33 +130,41 @@ class Repository:
     def insert_page(self, page_id, document_id, page_number, text, extraction_method, quality_status, error_message,
                     ocr_engine=None, ocr_language=None, ocr_version=None):
         with self._lock:
-            self.conn.execute("""INSERT OR REPLACE INTO pages 
-                (page_id, document_id, page_number, text, extraction_method, quality_status, error_message,
-                 ocr_engine, ocr_language, ocr_version)
-                VALUES (?,?,?,?,?,?,?,?,?,?)""",
-                (page_id, document_id, page_number, text, extraction_method, quality_status, error_message,
-                 ocr_engine, ocr_language, ocr_version))
-            # Sincronizar FTS5 (tabla independiente)
-            if text and len(text.strip()) > 0:
-                try:
+            # Usar SAVEPOINT para transacciones anidadas
+            self.conn.execute("SAVEPOINT insert_page")
+            try:
+                self.conn.execute("""INSERT OR REPLACE INTO pages 
+                    (page_id, document_id, page_number, text, extraction_method, quality_status, error_message,
+                     ocr_engine, ocr_language, ocr_version)
+                    VALUES (?,?,?,?,?,?,?,?,?,?)""",
+                    (page_id, document_id, page_number, text, extraction_method, quality_status, error_message,
+                     ocr_engine, ocr_language, ocr_version))
+                # Sincronizar FTS5 (tabla independiente)
+                if text and len(text.strip()) > 0:
                     self.conn.execute(
                         "INSERT INTO pages_fts(text, document_id, page_number) VALUES (?,?,?)",
                         (text, document_id, page_number)
                     )
-                except Exception as e:
-                    logger.warning(f"Error sincronizando FTS5: {e}")
+                self.conn.execute("RELEASE SAVEPOINT insert_page")
+            except Exception as e:
+                self.conn.execute("ROLLBACK TO SAVEPOINT insert_page")
+                logger.warning(f"Error sincronizando FTS5: {e}")
+                raise
     def delete_document_pages(self, document_id):
         """Elimina las páginas de un documento (y su entrada FTS) antes de reextraer.
 
         No borra el registro de documento: solo su texto derivado.
         """
         with self._lock:
+            self.conn.execute("SAVEPOINT delete_pages")
             try:
                 self.conn.execute(
                     "DELETE FROM pages_fts WHERE document_id=?", (document_id,))
                 self.conn.execute(
                     "DELETE FROM pages WHERE document_id=?", (document_id,))
+                self.conn.execute("RELEASE SAVEPOINT delete_pages")
             except Exception as e:
+                self.conn.execute("ROLLBACK TO SAVEPOINT delete_pages")
                 logger.error(f"Error limpiando páginas de {document_id}: {e}")
                 raise
 
@@ -187,14 +195,15 @@ class Repository:
                         error_message=None, ocr_engine=None, ocr_language=None, ocr_version=None):
         """Actualiza una página con el resultado del OCR y sincroniza FTS5."""
         with self._lock:
-            self.conn.execute("""UPDATE pages
-                SET text=?, extraction_method=?, quality_status=?, error_message=?,
-                    ocr_engine=?, ocr_language=?, ocr_version=?
-                WHERE page_id=?""",
-                (text, extraction_method, quality_status, error_message,
-                 ocr_engine, ocr_language, ocr_version, page_id))
-            # Sincronizar FTS5: eliminar entrada previa e insertar la nueva
+            self.conn.execute("SAVEPOINT update_ocr")
             try:
+                self.conn.execute("""UPDATE pages
+                    SET text=?, extraction_method=?, quality_status=?, error_message=?,
+                        ocr_engine=?, ocr_language=?, ocr_version=?
+                    WHERE page_id=?""",
+                    (text, extraction_method, quality_status, error_message,
+                     ocr_engine, ocr_language, ocr_version, page_id))
+                # Sincronizar FTS5: eliminar entrada previa e insertar la nueva
                 row = self.conn.execute(
                     "SELECT document_id, page_number FROM pages WHERE page_id=?",
                     (page_id,)).fetchone()
@@ -206,8 +215,11 @@ class Repository:
                         self.conn.execute(
                             "INSERT INTO pages_fts(text, document_id, page_number) VALUES (?,?,?)",
                             (text, row[0], row[1]))
+                self.conn.execute("RELEASE SAVEPOINT update_ocr")
             except Exception as e:
+                self.conn.execute("ROLLBACK TO SAVEPOINT update_ocr")
                 logger.warning(f"Error sincronizando FTS5 en OCR: {e}")
+                raise
 
     def set_meta(self, key, value):
         with self._lock:

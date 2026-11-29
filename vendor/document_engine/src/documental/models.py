@@ -1,8 +1,8 @@
 """Modelos y DTOs compartidos: estructura de datos sin dependencias de I/O."""
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Literal
+from dataclasses import dataclass, field, asdict
+from typing import Any, Dict, List, Optional, Literal, Type, TypeVar
 
 
 # --- OperationResult: resultado de cualquier operación del motor ---
@@ -74,6 +74,13 @@ class EngineStatusDTO:
     collection_root: Optional[str] = None
     workspace_root: Optional[str] = None
 
+    def to_dict(self) -> Dict[str, Any]:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> 'EngineStatusDTO':
+        return cls(**data)
+
 
 @dataclass
 class DocumentDTO:
@@ -87,6 +94,13 @@ class DocumentDTO:
     page_count: int = 0
     status: str = "indexed"
     last_processed_at: Optional[str] = None
+
+    def to_dict(self) -> Dict[str, Any]:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> 'DocumentDTO':
+        return cls(**data)
 
 
 @dataclass
@@ -105,6 +119,13 @@ class UpdateReportDTO:
     # Detalle por documento
     detalles: List[Dict[str, Any]] = field(default_factory=list)
 
+    def to_dict(self) -> Dict[str, Any]:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> 'UpdateReportDTO':
+        return cls(**data)
+
 
 @dataclass
 class QueryResultDTO:
@@ -121,6 +142,13 @@ class QueryResultDTO:
     def has_evidence(self) -> bool:
         return bool(self.evidence)
 
+    def to_dict(self) -> Dict[str, Any]:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> 'QueryResultDTO':
+        return cls(**data)
+
 
 @dataclass
 class OcrPageResultDTO:
@@ -132,6 +160,13 @@ class OcrPageResultDTO:
     quality: bool  # True = ok, False = con problemas
     error: Optional[str] = None
     extraction_method: str = "ocr"
+
+    def to_dict(self) -> Dict[str, Any]:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> 'OcrPageResultDTO':
+        return cls(**data)
 
 
 @dataclass
@@ -151,6 +186,13 @@ class ValidationReportDTO:
     pending_ocr_pages: int = 0
     marked_documents: int = 0
 
+    def to_dict(self) -> Dict[str, Any]:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> 'ValidationReportDTO':
+        return cls(**data)
+
 
 # --- DTOs adicionales para adapter ---
 
@@ -162,6 +204,13 @@ class CleanupReportDTO:
     restoration_possible: bool = True
     errors: List[str] = field(default_factory=list)
 
+    def to_dict(self) -> Dict[str, Any]:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> 'CleanupReportDTO':
+        return cls(**data)
+
 
 @dataclass
 class ReindexReportDTO:
@@ -169,3 +218,21 @@ class ReindexReportDTO:
     fts_reindexed: int = 0
     ocr_pages_processed: int = 0
     validation: ValidationReportDTO = field(default_factory=ValidationReportDTO)
+
+    def to_dict(self) -> Dict[str, Any]:
+        # asdict no maneja bien nested dataclasses, hacerlo manualmente
+        return {
+            "fts_reindexed": self.fts_reindexed,
+            "ocr_pages_processed": self.ocr_pages_processed,
+            "validation": self.validation.to_dict() if hasattr(self.validation, 'to_dict') else asdict(self.validation),
+        }
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> 'ReindexReportDTO':
+        validation_data = data.get("validation", {})
+        validation = ValidationReportDTO.from_dict(validation_data) if validation_data else ValidationReportDTO()
+        return cls(
+            fts_reindexed=data.get("fts_reindexed", 0),
+            ocr_pages_processed=data.get("ocr_pages_processed", 0),
+            validation=validation,
+        )

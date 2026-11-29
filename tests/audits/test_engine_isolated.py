@@ -103,11 +103,9 @@ def isolate_config(temp_dir):
     os.environ.clear()
     os.environ.update(old_env)
 
-    # Cerrar cualquier configuración global residual
-    from documental.config import _config_instance
-    if _config_instance is not None:
-        # No cerrar, solo permitir re-inicialización
-        pass
+    # Cerrar cualquier configuración global residual (thread-local)
+    from documental.config import clear_config
+    clear_config()
 
 
 # =============================================================================
