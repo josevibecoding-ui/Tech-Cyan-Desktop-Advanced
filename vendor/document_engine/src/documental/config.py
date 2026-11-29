@@ -7,6 +7,7 @@ del entorno de Windows bajo ningún concepto.
 
 import os
 import json
+import sys
 from pathlib import Path
 from typing import Optional, Dict, Any
 
@@ -46,6 +47,14 @@ class TCDAConfig:
             _extracted_dir = Path(self._workspace_root) / "extracted"
             _logs_dir = Path(self._workspace_root) / "logs"
             _reports_dir = Path(self._workspace_root) / "reports"
+        elif getattr(sys, 'frozen', False):
+            # En modo frozen (PyInstaller), usar directorio de datos de la app por defecto
+            # si no hay WORKSPACE_ROOT explícito
+            app_data = get_app_data_dir()
+            self._database_path = app_data / "database" / "documents.db"
+            _extracted_dir = app_data / "extracted"
+            _logs_dir = app_data / "logs"
+            _reports_dir = app_data / "reports"
 
         self._database_path = Path(self._database_path) if self._database_path else None
         self._extracted_dir = Path(_extracted_dir) if _extracted_dir else None
@@ -335,6 +344,26 @@ def clear_config() -> None:
     """Limpiar la configuración del hilo actual (útil para tests)."""
     if hasattr(_config_local, 'instance'):
         _config_local.instance = None
+
+
+def get_app_data_dir() -> Path:
+    """Obtener el directorio de datos de la aplicación en %APPDATA%/TechCyanDesktop.
+    
+    Este directorio se usa para almacenar las bases de datos y otros datos persistentes
+    cuando no hay una configuración explícita de WORKSPACE_ROOT.
+    """
+    if getattr(sys, 'frozen', False):
+        # En modo frozen (PyInstaller), usar directorio junto al ejecutable
+        base = Path(sys.executable).parent
+    else:
+        # En desarrollo, usar APPDATA
+        appdata = os.getenv('APPDATA')
+        if appdata:
+            base = Path(appdata) / "TechCyanDesktop"
+        else:
+            # Fallback a directorio home
+            base = Path.home() / "AppData" / "Roaming" / "TechCyanDesktop"
+    return base
 
 
 # Alias para compatibilidad con imports existentes de "from documental.config import X"

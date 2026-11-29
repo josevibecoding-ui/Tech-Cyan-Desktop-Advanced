@@ -216,6 +216,31 @@ class CleanupReportDTO:
 
 
 @dataclass
+class ProviderProfileDTO:
+    """Perfil de proveedor de IA."""
+    id: str
+    name: str
+    base_url: str
+    model: str
+    created_at: Optional[str] = None
+    updated_at: Optional[str] = None
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "id": self.id,
+            "name": self.name,
+            "base_url": self.base_url,
+            "model": self.model,
+            "created_at": self.created_at,
+            "updated_at": self.updated_at,
+        }
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> 'ProviderProfileDTO':
+        return cls(**data)
+
+
+@dataclass
 class ReindexReportDTO:
     """Estructura de retorno de reindex_collection."""
     fts_reindexed: int = 0

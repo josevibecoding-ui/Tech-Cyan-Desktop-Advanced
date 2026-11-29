@@ -94,7 +94,8 @@ from .evidence import build_evidence, citation_for
 
 
 
-from .config import get_config, validate_collection_path
+from .config import get_config, validate_collection_path, get_app_data_dir
+from .settings_service import get_settings_service, get_app_data_dir
 
 
 
@@ -224,41 +225,22 @@ class DocumentEngineAdapter:
 
         self.repo = Repository(db_path=db_path)
 
-
+        # Inicializar SettingsService para gestión de configuración y proveedores
+        self._settings_service = get_settings_service(self.repo)
 
         # Almacenar parámetro sin llamar a método que lo requiere aún
 
-
-
         self._collection_root_param = collection_root
-
-
 
         self._ai_provider = ai_provider
 
-
-
         # Detectar colección raíz de forma perezosa (cuando se necesita)
-
-
 
         # Usar configuración TCDA_* en lugar de variables DOC_* del entorno
 
-
-
         self._collection_root_cache: Optional[Path] = None
 
-
-
         self.provider_mode = self._get_ai_provider_default()
-
-
-
-
-
-
-
-    # ------------------------------------------------------------------
 
 
 

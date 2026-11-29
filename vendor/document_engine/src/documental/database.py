@@ -86,6 +86,19 @@ class Repository:
                     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                 );
+                CREATE TABLE IF NOT EXISTS settings (
+                    key TEXT PRIMARY KEY,
+                    value TEXT,
+                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                );
+                CREATE TABLE IF NOT EXISTS provider_profiles (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    base_url TEXT NOT NULL,
+                    model TEXT NOT NULL,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                );
             """)
             # Migración ligera: columnas OCR en pages (si faltan en BD existente)
             try:
@@ -353,6 +366,78 @@ class Repository:
             except Exception as e:
                 logger.warning(f"Error obteniendo job_state {job_id}: {e}")
                 return None
+    # --- Settings Management ---
+    def get_setting(self, key: str) -> Optional[str]:
+        """Obtener un valor de configuración."""
+        with self._lock:
+            row = self.conn.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+            return row[0] if row else None
+
+    def set_setting(self, key: str, value: str) -> bool:
+        """Establecer un valor de configuración."""
+        with self._lock:
+            try:
+                self.conn.execute("""
+                    INSERT INTO settings (key, value, updated_at)
+                    VALUES (?, ?, datetime('now'))
+                    ON CONFLICT(key) DO UPDATE SET
+                        value=excluded.value,
+                        updated_at=datetime('now')
+                """, (key, value))
+                self.conn.commit()
+                return True
+            except Exception as e:
+                logger.warning(f"Error setting setting {key}: {e}")
+                return False
+
+    # --- Provider Profiles Management ---
+    def get_all_providers(self) -> List[Dict[str, Any]]:
+        """Obtener todos los perfiles de proveedores."""
+        with self._lock:
+            cur = self.conn.execute("SELECT id, name, base_url, model, created_at, updated_at FROM provider_profiles")
+            cols = [d[0] for d in cur.description]
+            return [dict(zip(cols, row)) for row in cur.fetchall()]
+
+    def get_provider(self, provider_id: str) -> Optional[Dict[str, Any]]:
+        """Obtener un proveedor por ID."""
+        with self._lock:
+            cur = self.conn.execute("SELECT id, name, base_url, model, created_at, updated_at FROM provider_profiles WHERE id=?", (provider_id,))
+            row = cur.fetchone()
+            if row is None:
+                return None
+            cols = [d[0] for d in cur.description]
+            return dict(zip(cols, row))
+
+    def save_provider(self, provider_id: str, name: str, base_url: str, model: str) -> bool:
+        """Guardar o actualizar un proveedor."""
+        with self._lock:
+            try:
+                self.conn.execute("""
+                    INSERT INTO provider_profiles (id, name, base_url, model, updated_at)
+                    VALUES (?, ?, ?, ?, datetime('now'))
+                    ON CONFLICT(id) DO UPDATE SET
+                        name=excluded.name,
+                        base_url=excluded.base_url,
+                        model=excluded.model,
+                        updated_at=datetime('now')
+                """, (provider_id, name, base_url, model))
+                self.conn.commit()
+                return True
+            except Exception as e:
+                logger.warning(f"Error saving provider {provider_id}: {e}")
+                return False
+
+    def delete_provider(self, provider_id: str) -> bool:
+        """Eliminar un proveedor."""
+        with self._lock:
+            try:
+                self.conn.execute("DELETE FROM provider_profiles WHERE id=?", (provider_id,))
+                self.conn.commit()
+                return True
+            except Exception as e:
+                logger.warning(f"Error deleting provider {provider_id}: {e}")
+                return False
+
     def commit(self):
         with self._lock:
             if self.conn: self.conn.commit()

@@ -23,7 +23,7 @@ TESSERACT_DIR = Path(r"C:\Program Files\Tesseract-OCR")
 
 # Entradas principales (ambas en un solo Analysis)
 ENTRY_UI = SRC / "tech_cyan" / "app.py"           # tech-cyan (CustomTkinter UI)
-ENTRY_CLI = VENDOR / "documental" / "cli.py"       # documental (CLI motor)
+ENTRY_CLI = ROOT / "run_app.py"                   # documental (CLI motor) - entry point bridge
 
 # Datos a incluir (binarios, assets, licencias)
 datas = []

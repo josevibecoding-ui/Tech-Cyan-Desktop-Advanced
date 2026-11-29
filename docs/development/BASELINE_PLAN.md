@@ -50,7 +50,3 @@
 **Fecha de corte de datos:** 28/11/2026
 
 **Metodología:** Estimaciones relativas basadas en la complejidad relativa de cada fase, sin plazos de negocio forzosos.
-
-**Fecha de corte de datos:** 13/11/2026
-
-**Metodología:** Estimaciones relativas basadas en la complejidad relativa de cada fase, sin plazos de negocio forzosos.

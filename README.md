@@ -11,6 +11,8 @@ Aplicación Windows 11 x64 de investigación documental PDF, en español, con Py
 Plan de implementación canónico: `docs/development/BASELINE_PLAN.md` (13/11/2026).
 Estado de hitos: `docs/PROJECT_STATUS.md`.
 
+Build: `TechCyanDesktopAdvanced.spec` — PyInstaller onedir con Tesseract y tessdata empaquetados.
+
 ## Decisiones confirmadas
 - `preserve`: conservar ubicaciones actuales de colección PDF y base documental; no migrar automáticamente.
 - `embedded`: integrar el motor en la distribución, pero mantenerlo independiente detrás de `DocumentEngineAdapter`.

@@ -488,6 +488,16 @@ def main():
             stream.reconfigure(encoding="utf-8", errors="replace")
         except Exception:
             pass
+    # En PyInstaller, stdin puede no estar disponible o no tener isatty()
+    # Manejar stdin de forma segura
+    try:
+        stdin_isatty = hasattr(sys.stdin, "isatty") and sys.stdin.isatty()
+    except Exception:
+        stdin_isatty = False
+    # En PyInstaller, stdin puede no estar disponible o no tener isatty()
+    # No intentamos redirigir a os.devnull (causa deadlock en Windows frozen).
+    # Simplemente verificamos si es tty de forma segura; si falla, asumimos no interactivo.
+    # argparse no leerá de stdin si no se le piden argumentos posicionales.
     parser = argparse.ArgumentParser(prog="documental", description="Agente documental PDF")
     sub = parser.add_subparsers(dest="command")
     p1 = sub.add_parser("status", help="Estado")
