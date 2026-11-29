@@ -2074,7 +2074,8 @@ class DocumentEngineAdapter:
 
 
 
-            ocr_results = self.process_pending_ocr(limit=100)
+            # shortcut: limit=None procesa todas las páginas pendientes (antes era 100 fijo)
+            ocr_results = self.process_pending_ocr(limit=None)
 
 
 

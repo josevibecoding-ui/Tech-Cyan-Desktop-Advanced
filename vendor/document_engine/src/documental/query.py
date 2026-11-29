@@ -105,20 +105,25 @@ def search_evidence(repo: Repository, question: str,
     return rows
 
 
-def run_query(question: str, provider_mode: Optional[str] = None,
-              evidence_limit: int = 12, evidence_items: int = 8,
-              repo: Optional[Repository] = None) -> QueryResult:
-    """Ejecuta una consulta completa con evidencia y cita verificada."""
+def run_query(question: str, repo: Repository,
+              provider_mode: Optional[str] = None,
+              evidence_limit: int = 12, evidence_items: int = 8) -> QueryResult:
+    """Ejecuta una consulta completa con evidencia y cita verificada.
+
+    Args:
+        question: Pregunta en lenguaje natural.
+        repo: Repositorio **obligatorio** en producción.
+        provider_mode: "mock" | "api" | None (usa modo por defecto).
+        evidence_limit: Límite de filas FTS5 a recuperar (default 12).
+        evidence_items: Máximo de ítems de evidencia a construir (default 8).
+    """
     result = QueryResult(question=question, provider=provider_mode or "mock")
     q = (question or "").strip()
     if not q:
         result.error = "Pregunta vacía."
         return result
 
-    own_repo = repo is None
-    if own_repo:
-        repo = Repository()
-    try:
+    # repo es obligatorio en producción
         # 1-4: búsqueda y evidencia (nunca se abre la carpeta fuente)
         rows = search_evidence(repo, q, evidence_limit)
         result.evidence = build_evidence(rows, max_items=evidence_items)
@@ -160,9 +165,6 @@ def run_query(question: str, provider_mode: Optional[str] = None,
             result.warnings.append(
                 "citas_invalidas:" + ",".join(result.citations["invalid"]))
         return result
-    finally:
-        if own_repo:
-            repo.close()
 
 
 def render_answer(result: QueryResult) -> str:

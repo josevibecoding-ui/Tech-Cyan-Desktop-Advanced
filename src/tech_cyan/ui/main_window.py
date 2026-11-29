@@ -208,6 +208,12 @@ class MainWindow(ctk.CTk):
         if not self.adapter:
             return
 
+        # Verificar que la colección esté configurada antes de escanear
+        collection_root = self.adapter._get_tcda_collection_root()
+        if not collection_root and not self.adapter.repo.get_meta("collection_root"):
+            self._job_queue.put(("error", "Configure la colección en Ajustes"))
+            return
+
         def load_docs():
             try:
                 result = self.adapter.scan_collection()

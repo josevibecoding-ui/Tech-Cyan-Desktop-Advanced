@@ -10,6 +10,7 @@ Las claves API se leen del entorno: nunca se escriben en código, logs ni BD.
 import json
 import logging
 import os
+import time
 import urllib.error
 import urllib.request
 from typing import Any, Dict, List, Optional
@@ -76,12 +77,14 @@ class APIProvider(Provider):
     def __init__(self, api_key: Optional[str] = None,
                  base_url: Optional[str] = None,
                  model: Optional[str] = None,
-                 timeout: int = 60):
+                 timeout: int = 60,
+                 max_retries: int = 3):
         self.api_key = api_key or os.getenv("TCDA_AI_API_KEY", "")
         self.base_url = (base_url or os.getenv("TCDA_AI_BASE_URL")
                          or "https://api.openai.com/v1").rstrip("/")
         self.model = model or os.getenv("TCDA_AI_MODEL", "gpt-4o-mini")
         self.timeout = timeout
+        self.max_retries = max_retries
         if not self.api_key:
             raise ProviderError(
                 "Falta TCDA_AI_API_KEY en el entorno. Configure la clave o use "
@@ -116,21 +119,42 @@ class APIProvider(Provider):
             },
             method="POST",
         )
-        try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
-        except urllib.error.HTTPError as e:
-            body = ""
+        # Retry con backoff exponencial para errores transitorios
+        for attempt in range(self.max_retries):
             try:
-                body = e.read().decode("utf-8", "replace")[:300]
-            except Exception:
-                pass
-            # No registrar cabeceras ni claves
-            raise ProviderError(f"HTTP {e.code} del proveedor: {body}") from None
-        except urllib.error.URLError as e:
-            raise ProviderError(f"Sin conexión con el proveedor: {e.reason}") from None
-        except Exception as e:
-            raise ProviderError(f"Error del proveedor: {e}") from None
+                with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                    data = json.loads(resp.read().decode("utf-8"))
+                break  # éxito
+            except urllib.error.HTTPError as e:
+                body = ""
+                try:
+                    body = e.read().decode("utf-8", "replace")[:300]
+                except Exception:
+                    pass
+                # Reintentar en errores transitorios: 429 (rate limit), 5xx (server error), timeout
+                if e.code in (429,) or 500 <= e.code < 600:
+                    if attempt < self.max_retries - 1:
+                        wait = 2 ** attempt  # backoff exponencial: 1s, 2s, 4s...
+                        time.sleep(wait)
+                        continue
+                # No registrar cabeceras ni claves
+                raise ProviderError(f"HTTP {e.code} del proveedor: {body}") from None
+            except urllib.error.URLError as e:
+                # Timeout u error de red -> reintentar
+                if attempt < self.max_retries - 1:
+                    wait = 2 ** attempt
+                    time.sleep(wait)
+                    continue
+                raise ProviderError(f"Sin conexión con el proveedor: {e.reason}") from None
+            except Exception as e:
+                if attempt < self.max_retries - 1:
+                    wait = 2 ** attempt
+                    time.sleep(wait)
+                    continue
+                raise ProviderError(f"Error del proveedor: {e}") from None
+        else:
+            # Solo se ejecuta si el loop no hizo break (todos los intentos fallaron)
+            raise ProviderError(f"Error del proveedor tras {self.max_retries} intentos")
 
         try:
             content = data["choices"][0]["message"]["content"]
