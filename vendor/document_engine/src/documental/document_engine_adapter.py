@@ -441,20 +441,45 @@ class DocumentEngineAdapter:
 
 
     def run_job(self, operation: Callable[[], OperationResult], job_id: str) -> OperationResult:
-        """Ejecuta una operacion como job y devuelve su OperationResult, registrando estado en job_history."""
+        """Ejecuta una operacion como job y devuelve su OperationResult, registrando estado en job_history usando JobState."""
         import time
+        from .models import JobState
         start = time.time()
-        self.repo.log_job_status(job_id, "running", progress=0.0, current_step="iniciando", elapsed_seconds=0.0)
+        
+        # Crear JobState inicial
+        job_state = JobState(
+            job_id=job_id,
+            status="running",
+            progress=0.0,
+            current_step="iniciando",
+            elapsed_seconds=0.0
+        )
+        self.repo.save_job_state(job_state)
+        
         try:
             result = operation()
             elapsed = time.time() - start
-            self.repo.log_job_status(job_id, "completed" if result.success else "failed",
-                                     progress=1.0, current_step="finalizado", elapsed_seconds=elapsed,
-                                     error=None if result.success else result.error)
+            
+            # Actualizar JobState con resultado
+            job_state.status = "completed" if result.success else "failed"
+            job_state.progress = 1.0
+            job_state.current_step = "finalizado"
+            job_state.elapsed_seconds = elapsed
+            job_state.error = None if result.success else result.error
+            self.repo.save_job_state(job_state)
+            
             return result
         except Exception as e:
             elapsed = time.time() - start
-            self.repo.log_job_status(job_id, "failed", progress=1.0, current_step="error", elapsed_seconds=elapsed, error=str(e))
+            
+            # Actualizar JobState con error
+            job_state.status = "failed"
+            job_state.progress = 1.0
+            job_state.current_step = "error"
+            job_state.elapsed_seconds = elapsed
+            job_state.error = str(e)
+            self.repo.save_job_state(job_state)
+            
             raise
 
     # MÉTODO 1: get_engine_status
@@ -789,61 +814,13 @@ class DocumentEngineAdapter:
 
 
 
-            from .cli import cmd_update
+            from .operations import update_collection
 
 
-
-            # Ejecutar cmd_update pasando el repo del adapter
-
+            # Delegar a la función pura en operations.update_collection
 
 
-            # Nota: cmd_update espera args namespace; adaptamos pasando los parámetros clave
-
-
-
-            from argparse import Namespace
-
-
-
-
-
-
-
-            args = Namespace()
-
-
-
-            args.source = str(source) if source else None
-
-
-
-            args.no_ocr = not use_ocr
-
-
-
-
-
-
-
-            # Ejecutar la lógica de update pasando el repo directamente
-
-
-
-            # y capturar el resultado como OperationResult
-
-
-
-            result = cmd_update(args)
-
-
-
-
-
-
-
-            # cmd_update ahora retorna OperationResult (validado en E2)
-
-
+            result = update_collection(self.repo, source, use_ocr)
 
             return result
 
@@ -2399,74 +2376,38 @@ class DocumentEngineAdapter:
 
 
 
+            # Calcular integrity_problems y quality_issues por separado (Fix #10)
+            # Calcular integrity_problems y quality_issues por separado (Fix #10)
+            integrity_problems = foreign_key_issues
+            if integrity_sqlite != "ok":
+                integrity_problems += 1
+            if not fts_coherence:
+                integrity_problems += 1
+            integrity_problems += documents_without_hash
+            
+            quality_issues = 0
             for k, v in bad:
-
-
-
                 key = k if k else "unknown"
-
-
-
                 quality_distribution[key] = v
-
-
-
-                problems += 1 if key in ("empty", "suspicious", "ocr_required", "error") else 0
-
-
-
-
-
-
-
+                if key in ("empty", "suspicious", "ocr_required", "error"):
+                    quality_issues += v
+            
+            problems = integrity_problems + quality_issues
+            
             return OperationResult.success_result(
-
-
-
                 "Validación completada",
-
-
-
                 {
-
-
-
                     "problems_total": problems,
-
-
-
+                    "integrity_problems": integrity_problems,
+                    "quality_issues": quality_issues,
                     "integrity_sqlite": integrity_sqlite,
-
-
-
                     "foreign_key_issues": foreign_key_issues,
-
-
-
                     "fts_coherence": fts_coherence,
-
-
-
                     "documents_without_hash": documents_without_hash,
-
-
-
                     "quality_distribution": quality_distribution,
-
-
-
                     "pending_ocr_pages": pending_ocr_pages,
-
-
-
                 },
-
-
-
             )
-
-
-
         except Exception as e:
 
 

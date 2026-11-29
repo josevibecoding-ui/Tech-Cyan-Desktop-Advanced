@@ -2,9 +2,11 @@
 import sqlite3
 import logging
 import threading
+import json
 from pathlib import Path
 from typing import List, Dict, Any, Optional
 from .config import DATABASE_PATH, ensure_directories
+from .models import JobState
 logger = logging.getLogger(__name__)
 class Repository:
     def __init__(self, db_path=None):
@@ -300,6 +302,57 @@ class Repository:
             except Exception as e:
                 logger.warning(f"Error registrando job_status {job_id}: {e}")
                 return False
+
+    def save_job_state(self, job_state: 'JobState') -> bool:
+        """Guardar estado de job usando el DTO JobState."""
+        import json
+        extra_json = json.dumps(job_state.extra) if job_state.extra else None
+        with self._lock:
+            try:
+                self.conn.execute("""
+                    INSERT INTO job_history (job_id, status, progress, current_step, elapsed_seconds, estimated_total_seconds, error, extra, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+                    ON CONFLICT(job_id) DO UPDATE SET
+                        status=excluded.status,
+                        progress=excluded.progress,
+                        current_step=excluded.current_step,
+                        elapsed_seconds=excluded.elapsed_seconds,
+                        estimated_total_seconds=excluded.estimated_total_seconds,
+                        error=excluded.error,
+                        extra=excluded.extra,
+                        updated_at=datetime('now')
+                """, (job_state.job_id, job_state.status, job_state.progress, job_state.current_step,
+                      job_state.elapsed_seconds, job_state.estimated_total_seconds, job_state.error, extra_json))
+                self.conn.commit()
+                return True
+            except Exception as e:
+                logger.warning(f"Error guardando job_state {job_state.job_id}: {e}")
+                return False
+
+    def get_job_state(self, job_id: str) -> Optional['JobState']:
+        """Obtener estado de job desde la base de datos."""
+        with self._lock:
+            try:
+                row = self.conn.execute(
+                    "SELECT job_id, status, progress, current_step, elapsed_seconds, estimated_total_seconds, error, extra FROM job_history WHERE job_id=?",
+                    (job_id,)).fetchone()
+                if row is None:
+                    return None
+                import json
+                extra = json.loads(row[7]) if row[7] else {}
+                return JobState(
+                    job_id=row[0],
+                    status=row[1],
+                    progress=row[2],
+                    current_step=row[3],
+                    elapsed_seconds=row[4],
+                    estimated_total_seconds=row[5],
+                    error=row[6],
+                    extra=extra
+                )
+            except Exception as e:
+                logger.warning(f"Error obteniendo job_state {job_id}: {e}")
+                return None
     def commit(self):
         with self._lock:
             if self.conn: self.conn.commit()

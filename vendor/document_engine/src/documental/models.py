@@ -185,6 +185,9 @@ class ValidationReportDTO:
     quality_distribution: Dict[str, int] = field(default_factory=dict)
     pending_ocr_pages: int = 0
     marked_documents: int = 0
+    # Separación: integridad vs calidad (Fix #10)
+    integrity_problems: int = 0      # FK rotas, hashes inválidos, FTS desincronizado
+    quality_issues: int = 0          # páginas vacías, sospechosas, pendientes OCR
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)

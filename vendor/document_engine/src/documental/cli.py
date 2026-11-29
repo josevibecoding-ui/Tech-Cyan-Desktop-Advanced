@@ -8,6 +8,7 @@ from pathlib import Path
 from .models import (OperationResult, JobState, EngineStatusDTO, DocumentDTO,
                      UpdateReportDTO, QueryResultDTO, OcrPageResultDTO, ValidationReportDTO)
 from .config import get_collection_source, get_workspace_root, ensure_directories, validate_collection_path
+from .operations import update_collection
 
 
 class CollectionPathError(Exception):
@@ -153,196 +154,31 @@ def cmd_update(args):
 
     Criterio de cambio: SHA-256 del contenido (no el nombre ni la fecha).
     Un hash idéntico nunca provoca reextracción (AGENTS.md §7).
+    Delega la lógica de negocio en operations.update_collection.
     """
-    from .fingerprint import compute_file_metadata
-    ensure_directories()
+    from .operations import update_collection, ExtractionError
+    from argparse import Namespace
+    
     repo = Repository()
-    report = {"nuevos": 0, "modificados": 0, "duplicados": 0, "sin_cambios": 0,
-              "errores": 0, "no_encontrados": 0, "paginas": 0, "ocr": 0}
     try:
-        # Por defecto se actualiza la colección ya registrada en la BD;
-        # --source cambia el alcance de forma explícita.
         source = args.source or repo.get_meta("collection_root") or get_collection_source()
-        sp = Path(source)
-        if not validate_collection_path(sp): raise CollectionPathError(f"No accesible: {source}")
-        repo.set_meta("collection_root", str(sp))
-        files = scan_collection(sp)
-        if not files: return OperationResult.error_result("No hay PDFs en la colección.")
+        sp = Path(source) if source else None
+        if sp and not validate_collection_path(sp):
+            raise CollectionPathError(f"No accesible: {source}")
         use_ocr = not args.no_ocr
+        
+        result = update_collection(repo, sp, use_ocr)
+        return result
+    except CollectionPathError:
+        raise
+    except ExtractionError as e:
+        return OperationResult.error_result(str(e), str(e))
+    except Exception as e:
+        return OperationResult.error_result(f"Error actualizando colección: {e}", str(e))
+    finally:
+        repo.close()
 
-        # Clasificar por huella de contenido
-        plan = []          # (fi, meta, accion, origen)
-        hash_to_doc = {}   # sha256 -> document_id ya registrado (para duplicados)
-        for fi in files:
-            fp = Path(fi["filepath"])
-            try:
-                meta = compute_file_metadata(fp)
-            except Exception as e:
-                raise ExtractionError(f"Error de fingerprint {fi['filename']}: {e}")
-                report["errores"] += 1
-                continue
-            doc = repo.get_document(fi["document_id"])
-            if doc is None:
-                # ¿Contenido idéntico a otro documento ya indexado?
-                origen = hash_to_doc.get(meta["content_sha256"])
-                if origen is None:
-                    origen_row = repo.conn.execute(
-                        "SELECT document_id FROM documents WHERE content_sha256=? AND document_id!=?",
-                        (meta["content_sha256"], fi["document_id"])).fetchone()
-                    origen = origen_row[0] if origen_row else None
-                if origen:
-                    plan.append((fi, meta, "duplicado", origen))
-                    report["duplicados"] += 1
-                else:
-                    plan.append((fi, meta, "nuevo", None))
-                    report["nuevos"] += 1
-            elif doc.get("content_sha256") == meta["content_sha256"] \
-                    and doc.get("content_sha256"):
-                # Hash idéntico: no se reextrae; solo refrescar metadatos si cambiaron
-                if (doc.get("file_size") != meta["file_size"]
-                        or doc.get("modified_at") != meta["modified_at"]):
-                    repo.conn.execute(
-                        "UPDATE documents SET file_size=?, modified_at=? WHERE document_id=?",
-                        (meta["file_size"], meta["modified_at"], fi["document_id"]))
-                plan.append((fi, meta, "sin_cambios", None))
-                report["sin_cambios"] += 1
-            elif not doc.get("content_sha256") and (doc.get("page_count") or 0) > 0:
-                # Primera huella sobre un documento ya extraído: se registra el
-                # hash sin reextraer (el texto derivado sigue siendo válido).
-                repo.conn.execute(
-                    "UPDATE documents SET content_sha256=?, file_size=?, modified_at=? "
-                    "WHERE document_id=?",
-                    (meta["content_sha256"], meta["file_size"],
-                     meta["modified_at"], fi["document_id"]))
-                plan.append((fi, meta, "sin_cambios", None))
-                report["sin_cambios"] += 1
-            else:
-                # Contenido modificado (o primera huella sin texto previo)
-                plan.append((fi, meta, "modificado", None))
-                report["modificados"] += 1
-            hash_to_doc[meta["content_sha256"]] = fi["document_id"]
 
-        # Documentos registrados que ya no están en la carpeta: se marcan,
-        # nunca se borran del índice sin confirmación (AGENTS.md §7).
-        scanned_ids = {f["document_id"] for f in files}
-        missing = [r[0] for r in repo.conn.execute(
-            "SELECT document_id FROM documents").fetchall()
-            if r[0] not in scanned_ids]
-        for did in missing:
-            repo.update_document_status(did, "not_found")
-            report["no_encontrados"] += 1
-
-        todo = [p for p in plan if p[2] in ("nuevo", "modificado", "duplicado")]
-        if not todo:
-            return OperationResult.success_result(
-                f"Sin cambios: {report['sin_cambios']} archivos con hash idéntico, no reextraídos.",
-                {"no_encontrados": report["no_encontrados"], "report": report}
-            )
-        return OperationResult.success_result(
-            f"Procesando {len(todo)} de {len(files)}... "
-            f"(OCR: {'sí' if use_ocr else 'no'}, sin cambios: {report['sin_cambios']})",
-            {"todo_count": len(todo), "total": len(files), "use_ocr": use_ocr, "report": report}
-        )
-        for i, (fi, meta, accion, origen) in enumerate(todo, 1):
-            did = fi["document_id"]
-            fp = Path(fi["filepath"])
-            fn = fi["filename"]
-            try:
-                if accion == "duplicado":
-                    ocr_total = _copy_pages_from(repo, origen, fi, meta)
-                    report["ocr"] += ocr_total
-                    repo.conn.execute(
-                        "UPDATE documents SET status='duplicate' WHERE document_id=?",
-                        (did,))
-                    print(f"  [{i}/{len(todo)}] {fn}: duplicado exacto de "
-                          f"{origen} (texto reutilizado)")
-                    continue
-                if accion == "modificado":
-                    # --- PATRÓN DE STAGING TRANSACCIONAL (soluciona R1/R5) ---
-                    # 1. Extraer nuevo contenido ANTES de borrar el antiguo
-                    pr_new = extract_pdf(fp, use_ocr=use_ocr)
-                    
-                    # 2. Insertar páginas en staging (IDs temporales: prefijo "-staging-")
-                    #    Esto conserva las páginas antiguas hasta confirmar éxito
-                    ocr_total_staging = 0
-                    staging_valid = True
-                    for p in pr_new:
-                        staging_id = f"{did}-staging-p{p['page_number']}"
-                        repo.insert_page(staging_id, did, p["page_number"],
-                                         p["text"], p["extraction_method"], p["quality_status"],
-                                         p["error_message"], p.get("ocr_engine"),
-                                         p.get("ocr_language"), p.get("ocr_version"))
-                        ocr_total_staging += 1
-                        # Insertar páginas en staging dentro de transacción explícita
-                    try:
-                        repo.conn.execute("BEGIN")
-                        ocr_total_staging = 0
-                        for p in pr_new:
-                            staging_id = f"{did}-staging-p{p['page_number']}"
-                            repo.insert_page(staging_id, did, p["page_number"],
-                             p["text"], p["extraction_method"], p["quality_status"],
-                             p["error_message"], p.get("ocr_engine"),
-                             p.get("ocr_language"), p.get("ocr_version"))
-                            ocr_total_staging += 1
-                        
-                        # Borrar páginas antiguas SÓLO después de insertar nuevas exitosamente
-                        repo.delete_document_pages(did)
-                        
-                        # Mover páginas staging a definitivas y actualizar metadatos
-                        repo.conn.execute(
-                            "UPDATE documents SET file_size=?, modified_at=?, page_count=?, status='indexed'?",
-                            (meta["file_size"], meta["modified_at"], len(pr_new), 'indexed')
-                        )
-                        report["ocr"] += ocr_total_staging
-                        report["paginas"] += len(pr_new)
-                        
-                        # Confirmar transacción
-                        repo.conn.execute("COMMIT")
-                        
-                        # Mostrar éxito
-                        ok = sum(1 for r in pr_new if r["quality_status"] == "ok")
-                        extra = f", OCR {ocr_total_staging}" if ocr_total_staging else ""
-                        etiqueta = "modificado"
-                        print(f"  [{i}/{len(todo)}] {fn}: {len(pr_new)} pág, {ok} ok{extra} [{etiqueta}]")
-                        
-                    except Exception as e:
-                        # Ante cualquier error, hacer rollback y conservar la versión anterior
-                        try:
-                            repo.conn.execute("ROLLBACK")
-                        except Exception:
-                            pass
-                        raise ExtractionError(f"Error transaccional en documento modificado {fn}: {e}. "
-                                              "Se conservan las páginas anteriores y el estado anterior se restaura.")
-                    # Fin patrón staging ---
-                    continue
-                ocr_total = _store_document(repo, fi, meta, pr)
-                report["ocr"] += ocr_total
-                report["paginas"] += len(pr)
-                ok = sum(1 for r in pr if r["quality_status"] == "ok")
-                extra = f", OCR {ocr_total}" if ocr_total else ""
-                etiqueta = "modificado" if accion == "modificado" else "nuevo"
-                print(f"  [{i}/{len(todo)}] {fn}: {len(pr)} pág, {ok} ok{extra} [{etiqueta}]")
-            except Exception as e:
-                raise ExtractionError(f"Error {fn}: {e}")
-                report["errores"] += 1
-                if not repo.document_exists(did):
-                    repo.update_document_status(did, "error")
-        messages = [
-    f"Total: {report['paginas']} páginas, {report['ocr']} vía OCR | "
-    f"altas {report['nuevos']}, cambios {report['modificados']}, "
-    f"duplicados {report['duplicados']}, errores {report['errores']}, "
-    f"sin cambios {report['sin_cambios']}, "
-    f"no encontrados {report['no_encontrados']}"
-]
-        if todo or report["no_encontrados"]:
-            repo.log_processing_run("update", len(todo), report["paginas"],
-                                    report["ocr"], report["errores"])
-        repo.commit()
-        return OperationResult.success_result(
-            "\n".join(messages),
-            {"report": report, "details": messages}
-        )
-    finally: repo.close()
 def cmd_search(args) -> OperationResult:
     """Buscar documentos y retornar resultados como OperationResult."""
     repo = Repository()
