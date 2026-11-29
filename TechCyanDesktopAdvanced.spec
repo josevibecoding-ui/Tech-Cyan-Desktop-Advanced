@@ -172,4 +172,6 @@ coll = COLLECT(
     upx=True,
     upx_exclude=[],
     name="TechCyanDesktopAdvanced",
+    exclude_binaries=["*.h", "*.lib", "*.a", "*.hpp", "*.pdb"],
+    exclude_datas=["*.h", "*.lib", "*.a", "*.hpp", "*.pdb"],
 )

@@ -39,11 +39,6 @@ class ValidationError(Exception):
 class ExtractionError(Exception):
     """Errores en la extracción de PDF o proceso OCR."""
     pass
-
-
-class ExtractionError(Exception):
-    """Error en extracción o validación de PDF."""
-    pass
 from .scanner import scan_collection
 from .database import Repository
 from .extractor import extract_pdf_digital, extract_pdf

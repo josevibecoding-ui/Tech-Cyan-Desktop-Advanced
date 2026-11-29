@@ -75,18 +75,29 @@ def extract_pdf_digital(filepath: Path) -> List[Dict[str, Any]]:
             logger.warning("Backend %s falló en %s: %s", backend_name, filepath, e)
             last_error = e
             continue
-        if not any(normalize_text(p) for p in raw_pages):
-            # pypdf puede devolver cadenas vacías en PDFs válidos generados
-            # por otras librerías (interoperabilidad pymupdf↔pypdf)
-            logger.warning(
-                "Backend %s devolvió texto vacío en todas las páginas de %s; "
-                "probando fallback", backend_name, filepath)
-            last_error = RuntimeError("texto vacío en todas las páginas")
-            continue
         results = []
         for page_num, raw in enumerate(raw_pages, start=1):
             norm = normalize_text(raw)
             ass = assess_text_quality(norm)
+            # shortcut: fallback por página si pypdf devuelve texto vacío
+            # (pypdf puede fallar en páginas específicas mientras otras OK)
+            if not ass["has_useful_text"] and backend_name == "pypdf":
+                # Intentar pymupdf solo para esta página
+                try:
+                    pymupdf = _import_pymupdf()
+                    doc = pymupdf.open(str(filepath))
+                    page = doc[page_num - 1]
+                    fallback_raw = page.get_text()
+                    doc.close()
+                    fallback_norm = normalize_text(fallback_raw)
+                    fallback_ass = assess_text_quality(fallback_norm)
+                    if fallback_ass["has_useful_text"]:
+                        logger.info("Fallback pymupdf exitoso en página %d de %s",
+                                    page_num, filepath)
+                        ass = fallback_ass
+                        norm = fallback_norm
+                except Exception as e:
+                    logger.debug("Fallback pymupdf falló en página %d: %s", page_num, e)
             results.append({"document_id": str(filepath), "page_number": page_num,
                             "text": norm if ass["has_useful_text"] else "",
                             "extraction_method": ass["extraction_method"],

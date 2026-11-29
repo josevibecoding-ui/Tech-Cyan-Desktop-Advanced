@@ -93,15 +93,15 @@ def search_evidence(repo: Repository, question: str,
         rows = [dict(zip(cols, r)) for r in cur.fetchall()]
     except Exception as e:
         logger.warning("FTS5 falló en consulta, usando LIKE: %s", e)
-        rows = []
-        for t in terms:
-            cur = repo.conn.execute(
-                """SELECT p.document_id, p.page_number, p.text,
-                          d.filename, d.relative_path
-                   FROM pages p JOIN documents d ON d.document_id = p.document_id
-                   WHERE p.text LIKE ? LIMIT ?""", (f"%{t}%", limit))
-            cols = [d[0] for d in cur.description]
-            rows.extend(dict(zip(cols, r)) for r in cur.fetchall())
+        # shortcut: unificar términos en un solo LIKE con OR para evitar duplicados
+        like_query = " OR ".join(f"%{t}%" for t in terms)
+        cur = repo.conn.execute(
+            """SELECT p.document_id, p.page_number, p.text,
+                      d.filename, d.relative_path
+                 FROM pages p JOIN documents d ON d.document_id = p.document_id
+                 WHERE p.text LIKE ? LIMIT ?""", (like_query, limit))
+        cols = [d[0] for d in cur.description]
+        rows = [dict(zip(cols, r)) for r in cur.fetchall()]
     return rows
 
 
