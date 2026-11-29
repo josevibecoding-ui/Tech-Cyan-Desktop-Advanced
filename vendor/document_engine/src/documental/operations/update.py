@@ -15,9 +15,9 @@ from ..database import Repository
 logger = logging.getLogger(__name__)
 
 
-def _copy_pages_from(repo, origen: str, fi: dict, meta: dict) -> int:
+def _copy_pages_from(repo, origen: str, fi: dict, meta: dict, conn=None) -> int:
     """Copiar páginas de un documento origen a un documento destino (duplicado)."""
-    pages = repo.get_pages_by_document(origen)
+    pages = repo.get_pages_by_document(origen, conn=conn)
     ocr_total = 0
     for p in pages:
         repo.insert_page(
@@ -31,19 +31,19 @@ def _copy_pages_from(repo, origen: str, fi: dict, meta: dict) -> int:
     return ocr_total
 
 
-def _handle_duplicado(repo, origen: str, fi: dict, meta: dict, did: str) -> bool:
+def _handle_duplicado(repo, origen: str, fi: dict, meta: dict, did: str, conn=None) -> bool:
     """Procesa un documento duplicado."""
-    _copy_pages_from(repo, origen, fi, meta)
-    repo.conn.execute(
+    _copy_pages_from(repo, origen, fi, meta, conn=conn)
+    (conn if conn is not None else repo.conn).execute(
         "UPDATE documents SET status='duplicate' WHERE document_id=?", (fi["document_id"],))
     return True
 
 
-def _handle_modificado(repo, fp: Path, fi: dict, did: str, use_ocr: bool) -> bool:
+def _handle_modificado(repo, fp: Path, fi: dict, did: str, use_ocr: bool, conn=None) -> bool:
     """Procesa un documento modificado con staging transaccional."""
     pr_new = extract_pdf(fp, use_ocr=True)
     
-    repo.conn.execute("SAVEPOINT staging")
+    (conn if conn is not None else repo.conn).execute("SAVEPOINT staging")
     try:
         for p in pr_new:
             staging_id = f"{fi['document_id']}-staging-p{p['page_number']}"
@@ -53,15 +53,15 @@ def _handle_modificado(repo, fp: Path, fi: dict, did: str, use_ocr: bool) -> boo
                 p["error_message"], p.get("ocr_engine"),
                 p.get("ocr_language"), p.get("ocr_version"))
         
-        repo.delete_document_pages(did)
-        repo.conn.execute("RELEASE SAVEPOINT staging")
+        repo.delete_document_pages(did, conn=conn)
+        (conn if conn is not None else repo.conn).execute("RELEASE SAVEPOINT staging")
     except Exception as e:
-        repo.conn.execute("ROLLBACK TO SAVEPOINT staging")
+        (conn if conn is not None else repo.conn).execute("ROLLBACK TO SAVEPOINT staging")
         raise RuntimeError(f"Error staging: {e}")
     return True
 
 
-def _handle_nuevo(repo, fi: dict, meta: dict, fp: Path, use_ocr: bool) -> bool:
+def _handle_nuevo(repo, fi: dict, meta: dict, fp: Path, use_ocr: bool, conn=None) -> bool:
     """Procesa un documento nuevo."""
     pr = extract_pdf(fp, use_ocr=True)
     for p in pr:
@@ -71,7 +71,7 @@ def _handle_nuevo(repo, fi: dict, meta: dict, fp: Path, use_ocr: bool) -> bool:
             p["text"], p["extraction_method"], p["quality_status"],
             p["error_message"], p.get("ocr_engine"),
             p.get("ocr_language"), p.get("ocr_version"))
-    repo.conn.execute(
+    (conn if conn is not None else repo.conn).execute(
         "UPDATE documents SET file_size=?, modified_at=?, page_count=?, status='indexed' WHERE document_id=?",
         (meta["file_size"], meta["modified_at"], len(pr), fi["document_id"]))
     return True
@@ -81,6 +81,7 @@ def update_collection(
     repo,
     source: Optional[Path] = None,
     use_ocr: bool = True,
+    conn=None,
 ) -> OperationResult:
     """
     Actualizar colección: procesa nuevos/modificados con staging seguro.
@@ -95,7 +96,7 @@ def update_collection(
     """
     try:
         # Resolver fuente
-        sp = source or repo.get_meta("collection_root")
+        sp = source or repo.get_meta("collection_root", conn=conn)
         if sp is None:
             sp = get_collection_source()
         if sp is None:
@@ -104,7 +105,7 @@ def update_collection(
         if not validate_collection_path(sp):
             return OperationResult.error_result(f"Fuente de colección no accesible: {sp}.", "CollectionPathError")
         
-        repo.set_meta("collection_root", str(sp))
+        repo.set_meta("collection_root", str(sp), conn=conn)
         
         files = scan_collection(sp)
         if not files:
@@ -122,11 +123,11 @@ def update_collection(
                 logger.error(f"Error de fingerprint {fi['filename']}: {e}")
                 continue
             
-            doc = repo.get_document(fi["document_id"])
+            doc = repo.get_document(fi["document_id"], conn=conn)
             if doc is None:
                 origen = hash_to_doc.get(meta["content_sha256"])
                 if origen is None:
-                    origen_row = repo.conn.execute(
+                    origen_row = (conn if conn is not None else repo.conn).execute(
                         "SELECT document_id FROM documents WHERE content_sha256=? AND document_id!=?",
                         (meta["content_sha256"], fi["document_id"])).fetchone()
                     origen = origen_row[0] if origen_row else None
@@ -136,12 +137,12 @@ def update_collection(
                     plan.append((fi, meta, "nuevo", None))
             elif doc.get("content_sha256") == meta["content_sha256"] and doc.get("content_sha256"):
                 if (doc.get("file_size") != meta["file_size"] or doc.get("modified_at") != meta["modified_at"]):
-                    repo.conn.execute(
+                    (conn if conn is not None else repo.conn).execute(
                         "UPDATE documents SET file_size=?, modified_at=? WHERE document_id=?",
                         (meta["file_size"], meta["modified_at"], fi["document_id"]))
                 plan.append((fi, meta, "sin_cambios", None))
             elif not doc.get("content_sha256") and (doc.get("page_count") or 0) > 0:
-                repo.conn.execute(
+                (conn if conn is not None else repo.conn).execute(
                     "UPDATE documents SET content_sha256=?, file_size=?, modified_at=? WHERE document_id=?",
                     (meta["content_sha256"], meta["file_size"], meta["modified_at"], fi["document_id"]))
                 plan.append((fi, meta, "sin_cambios", None))
@@ -150,10 +151,10 @@ def update_collection(
             hash_to_doc[meta["content_sha256"]] = fi["document_id"]
         
         scanned_ids = {f["document_id"] for f in files}
-        missing = [r[0] for r in repo.conn.execute(
+        missing = [r[0] for r in (conn if conn is not None else repo.conn).execute(
             "SELECT document_id FROM documents").fetchall() if r[0] not in scanned_ids]
         for did in missing:
-            repo.update_document_status(did, "not_found")
+            repo.update_document_status(did, "not_found", conn=conn)
         
         todo = [p for p in plan if p[2] in ("nuevo", "modificado", "duplicado")]
         if not todo:
@@ -168,13 +169,13 @@ def update_collection(
             fn = fi["filename"]
             
             if accion == "duplicado":
-                _copy_pages_from(repo, origen, fi, meta)
-                repo.conn.execute(
+                _copy_pages_from(repo, origen, fi, meta, conn=conn)
+                (conn if conn is not None else repo.conn).execute(
                     "UPDATE documents SET status='duplicate' WHERE document_id=?", (fi["document_id"],))
                 continue
             
             if accion == "modificado":
-                _handle_modificado(repo, fp, fi, did, True)
+                _handle_modificado(repo, fp, fi, did, True, conn=conn)
                 continue
             
             pr = extract_pdf(fp, use_ocr=True)
@@ -185,7 +186,7 @@ def update_collection(
                     p["text"], p["extraction_method"], p["quality_status"],
                     p["error_message"], p.get("ocr_engine"),
                     p.get("ocr_language"), p.get("ocr_version"))
-                repo.conn.execute(
+                (conn if conn is not None else repo.conn).execute(
                     "UPDATE documents SET file_size=?, modified_at=?, page_count=?, status='indexed' WHERE document_id=?",
                     (meta["file_size"], meta["modified_at"], len(pr), fi["document_id"]))
         

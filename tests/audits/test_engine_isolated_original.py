@@ -312,6 +312,8 @@ def test_ocr_not_available_no_crash(temp_repo):
     # Este test verifica que la función no crash cuando Tesseract no está configurado
     # Al no tener colección configurada, debería retornar error gracefully
     # Con configuración TCDA_* aislada, OCR debería comportarse consistently
+    from documental.config import init_config
+    init_config({"TCDA_DATABASE_PATH": str(temp_repo.db_path)})
     args = type('Args', (), {'source': None, 'limit': None, 'dpi': 200})()
     result = cmd_ocr(args)
     # Debería retornar OperationResult con error, no lanzar excepción
@@ -419,7 +421,9 @@ def test_search_fts_basic(temp_repo):
 def test_validate_engine_empty(temp_repo):
     """Test: validate_engine en BD vacía retorna reporte estructurado."""
     from documental.cli import cmd_validate
+    from documental.config import init_config
 
+    init_config({"TCDA_DATABASE_PATH": str(temp_repo.db_path)})
     result = cmd_validate(type('Args', (), {})())
 
     # Debería retornar OperationResult (no sys.exit)
@@ -678,7 +682,7 @@ def test_tcdai_no_tcda_vars_uses_defaults():
 
 
 @pytest.mark.isolated
-def test_ocr_environment_restore_after_exception():
+def test_ocr_environment_restore_after_exception(temp_repo):
     """Test: El estado del entorno se restaura tras una operación OCR, incluso ante excepciones.
 
     Verifica que las variables de entorno Tesseract no quedan modificadas
@@ -692,6 +696,8 @@ def test_ocr_environment_restore_after_exception():
     # Ejecutar una operación OCR que debería fallar gracefully
     # cuando Tesseract no está configurado adecuadamente
     from documental.cli import cmd_ocr
+    from documental.config import init_config
+    init_config({"TCDA_DATABASE_PATH": str(temp_repo.db_path)})
     args = type('Args', (), {'source': None, 'limit': None, 'dpi': 200})()
     result = cmd_ocr(args)
 

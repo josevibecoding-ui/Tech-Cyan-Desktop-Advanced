@@ -802,7 +802,8 @@ class DocumentEngineAdapter:
             # Delegar a la función pura en operations.update_collection
 
 
-            result = update_collection(self.repo, source, use_ocr)
+            with self.repo.unit_of_work() as conn:
+                result = update_collection(self.repo, source, use_ocr, conn=conn)
 
             return result
 
@@ -1188,7 +1189,8 @@ class DocumentEngineAdapter:
 
 
 
-            count = self.repo.rebuild_fts_index()
+            with self.repo.unit_of_work() as conn:
+                count = self.repo.rebuild_fts_index(conn=conn)
 
 
 
@@ -1300,11 +1302,12 @@ class DocumentEngineAdapter:
 
 
 
-            pending = self.repo.get_pending_ocr_pages(limit=limit)
+            with self.repo.unit_of_work():
+                pending = self.repo.get_pending_ocr_pages(limit=limit)
 
 
 
-            results = []
+                results = []
 
 
 
@@ -1312,15 +1315,99 @@ class DocumentEngineAdapter:
 
 
 
-            for p in pending:
+                for p in pending:
 
 
 
-                fp = Path(self.collection_root) / Path(p.get("relative_path", ""))
+                    fp = Path(self.collection_root) / Path(p.get("relative_path", ""))
 
 
 
-                if not fp.is_file():
+                    if not fp.is_file():
+
+
+
+                        results.append({
+
+
+
+                            "page_id": p.get("page_id"),
+
+
+
+                            "document_id": p.get("document_id"),
+
+
+
+                            "page_number": p.get("page_number"),
+
+
+
+                            "error": "archivo_no_encontrado",
+
+
+
+                        })
+
+
+
+                        continue
+
+
+
+
+
+
+
+                    res = ocrmod.ocr_pdf_page(fp, p["page_number"], dpi=dpi)
+
+
+
+                    # Actualizar en BD
+
+
+
+                    self.repo.update_page_ocr(
+
+
+
+                        p["page_id"],
+
+
+
+                        res["text"],
+
+
+
+                        "ocr",
+
+
+
+                        "ok" if not res.get("error") and len(res.get("text", "")) >= 10 else ("suspicious" if len(res.get("text", "")) > 0 else "ocr_required"),
+
+
+
+                        res.get("error") or None,
+
+
+
+                        res.get("ocr_engine"),
+
+
+
+                        res.get("ocr_language"),
+
+
+
+                        res.get("ocr_version"),
+
+
+
+                    )
+
+
+
+
 
 
 
@@ -1340,7 +1427,27 @@ class DocumentEngineAdapter:
 
 
 
-                        "error": "archivo_no_encontrado",
+                        "text": res.get("text", ""),
+
+
+
+                        "quality": res.get("error") is None,
+
+
+
+                        "error": res.get("error"),
+
+
+
+                        "ocr_engine": res.get("ocr_engine"),
+
+
+
+                        "ocr_language": res.get("ocr_language"),
+
+
+
+                        "ocr_version": res.get("ocr_version"),
 
 
 
@@ -1348,127 +1455,23 @@ class DocumentEngineAdapter:
 
 
 
-                    continue
 
 
 
 
+                return OperationResult.success_result(
 
 
 
-                res = ocrmod.ocr_pdf_page(fp, p["page_number"], dpi=dpi)
+                    f"OCR procesado: {len(results)} páginas",
 
 
 
-                # Actualizar en BD
-
-
-
-                self.repo.update_page_ocr(
-
-
-
-                    p["page_id"],
-
-
-
-                    res["text"],
-
-
-
-                    "ocr",
-
-
-
-                    "ok" if not res.get("error") and len(res.get("text", "")) >= 10 else ("suspicious" if len(res.get("text", "")) > 0 else "ocr_required"),
-
-
-
-                    res.get("error") or None,
-
-
-
-                    res.get("ocr_engine"),
-
-
-
-                    res.get("ocr_language"),
-
-
-
-                    res.get("ocr_version"),
+                    {"ocr_pages": results},
 
 
 
                 )
-
-
-
-
-
-
-
-                results.append({
-
-
-
-                    "page_id": p.get("page_id"),
-
-
-
-                    "document_id": p.get("document_id"),
-
-
-
-                    "page_number": p.get("page_number"),
-
-
-
-                    "text": res.get("text", ""),
-
-
-
-                    "quality": res.get("error") is None,
-
-
-
-                    "error": res.get("error"),
-
-
-
-                    "ocr_engine": res.get("ocr_engine"),
-
-
-
-                    "ocr_language": res.get("ocr_language"),
-
-
-
-                    "ocr_version": res.get("ocr_version"),
-
-
-
-                })
-
-
-
-
-
-
-
-            return OperationResult.success_result(
-
-
-
-                f"OCR procesado: {len(results)} páginas",
-
-
-
-                {"ocr_pages": results},
-
-
-
-            )
 
 
 
@@ -2594,7 +2597,8 @@ class DocumentEngineAdapter:
 
     def reindex_collection(self) -> OperationResult:
         """Reindexación completa: rebuild FTS5 + re-OCR pendiente + validación.
-        Transaccional: si falla cualquier paso, restaura BD desde backup verificado.
+        Tres etapas independientes. Cada etapa usa su propio Unit of Work.
+        Rollback usa sqlite3 backup API para consistencia en WAL.
         """
         # 1. Verificar backup antes de operación destructiva
         if not self._verify_backup_before_destructive():
@@ -2603,8 +2607,7 @@ class DocumentEngineAdapter:
                 "BackupError"
             )
 
-        # 2. Crear backup para posible rollback
-        import shutil
+        # 2. Crear backup para posible rollback usando sqlite3 backup API
         import time
         from pathlib import Path
         import sqlite3
@@ -2613,22 +2616,24 @@ class DocumentEngineAdapter:
         backup_path = db_path.with_suffix(f".bak_reindex_{int(time.time())}")
 
         try:
-            # Backup atómico
-            shutil.copy2(db_path, backup_path)
+            # Backup usando sqlite3 backup API (seguro para WAL)
+            with sqlite3.connect(str(db_path)) as src:
+                with sqlite3.connect(str(backup_path)) as dst:
+                    src.backup(dst)
             # Verificar integridad del backup
             with sqlite3.connect(f"file:{backup_path}?mode=ro", uri=True) as conn:
                 if conn.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
                     raise RuntimeError("Backup no pasó integrity_check")
 
-            # Paso 1: Reconstruir FTS5
+            # Paso 1: Reconstruir FTS5 (Unit of Work independiente)
             fts_result = self.rebuild_search_index()
             if not fts_result.success:
                 return fts_result
 
-            # Paso 2: OCR de páginas pendientes
+            # Paso 2: OCR de páginas pendientes (Unit of Work independiente)
             ocr_result = self.process_pending_ocr()
 
-            # Paso 3: Validar resultado
+            # Paso 3: Validar resultado (Unit of Work independiente)
             validation = self.validate_engine()
 
             # Éxito: limpiar backup
@@ -2646,10 +2651,12 @@ class DocumentEngineAdapter:
                 },
             )
         except Exception as e:
-            # Rollback: restaurar BD desde backup
+            # Rollback: restaurar BD desde backup usando sqlite3 backup API
             try:
-                self.repo.close()  # Cerrar conexión actual
-                shutil.copy2(backup_path, db_path)  # Restaurar
+                self.repo.close()
+                with sqlite3.connect(str(backup_path)) as src:
+                    with sqlite3.connect(str(db_path)) as dst:
+                        src.backup(dst)
                 # Reabrir conexión
                 self.repo = type(self.repo)(db_path=str(db_path))
             except Exception as rollback_err:

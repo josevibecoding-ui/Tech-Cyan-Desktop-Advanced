@@ -42,14 +42,18 @@ class TCDAConfig:
         _extracted_dir: Optional[Path] = None
         _logs_dir: Optional[Path] = None
         _reports_dir: Optional[Path] = None
-        if self._workspace_root is not None:
+        # F-01: fuente explícita de BD vía TCDA_DATABASE_PATH (prioridad sobre workspace/frozen).
+        _explicit_db = self._read_path_env("TCDA_DATABASE_PATH", None)
+        if _explicit_db is not None:
+            self._database_path = Path(_explicit_db)
+        if self._database_path is None and self._workspace_root is not None:
             self._database_path = Path(self._workspace_root) / "database" / "documents.db"
             _extracted_dir = Path(self._workspace_root) / "extracted"
             _logs_dir = Path(self._workspace_root) / "logs"
             _reports_dir = Path(self._workspace_root) / "reports"
-        elif getattr(sys, 'frozen', False):
+        if self._database_path is None and getattr(sys, 'frozen', False):
             # En modo frozen (PyInstaller), usar directorio de datos de la app por defecto
-            # si no hay WORKSPACE_ROOT explícito
+            # si no hay WORKSPACE_ROOT o TCDA_DATABASE_PATH explícitos
             app_data = get_app_data_dir()
             self._database_path = app_data / "database" / "documents.db"
             _extracted_dir = app_data / "extracted"

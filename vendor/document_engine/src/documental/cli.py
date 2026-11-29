@@ -162,7 +162,8 @@ def cmd_update(args):
             raise CollectionPathError(f"No accesible: {source}")
         use_ocr = not args.no_ocr
         
-        result = update_collection(repo, sp, use_ocr)
+        with repo.unit_of_work():
+            result = update_collection(repo, sp, use_ocr)
         return result
     except CollectionPathError:
         raise
@@ -240,7 +241,8 @@ def cmd_rebuild_index(args) -> OperationResult:
     """Reconstruir índice FTS5 y retornar reporte como OperationResult."""
     repo = Repository()
     try:
-        count = repo.rebuild_fts_index()
+        with repo.unit_of_work():
+            count = repo.rebuild_fts_index(conn=conn)
         return OperationResult.success_result(
             "Índice FTS5 reconstruido",
             {"indexed_documents": count}
@@ -262,87 +264,86 @@ def cmd_ocr(args) -> OperationResult:
             return OperationResult.error_result("Fuente de colección no configurada.")
         if not root.is_dir():
             return OperationResult.error_result(f"Raíz de colección no accesible: {root}")
-        pending = repo.get_pending_ocr_pages(limit=args.limit)
-        if not pending:
-            return OperationResult.success_result(
-                "Sin páginas pendientes de OCR",
-                {"processed": 0, "ok": 0, "suspicious": 0, "failed": 0}
-            )
-        # Agrupar por documento para abrir cada PDF una sola vez
-        by_doc = {}
-        for p in pending:
-            by_doc.setdefault(p["document_id"], []).append(p)
-        done = ok = still = failed = 0
-        detail = []
-        for did, pages in by_doc.items():
-            rel = pages[0]["relative_path"]
-            fp = root / rel
-            if not fp.is_file():
-                failed += len(pages)
-                detail.append({
-                    "document_id": did,
-                    "relative_path": rel,
-                    "pages": len(pages),
-                    "error": "archivo_no_encontrado",
-                })
-                continue
-            for p in pages:
-                res = ocrmod.ocr_pdf_page(fp, p["page_number"], dpi=args.dpi)
-                text = res["text"]
-                cc = len(text)
-                if res["error"]:
-                    quality = "ocr_required"
-                    error_msg = res["error"] or "ocr_baja_calidad"
-                    failed += 1
+        with repo.unit_of_work() as conn:
+            pending = repo.get_pending_ocr_pages(limit=args.limit, conn=conn)
+            if not pending:
+                return OperationResult.success_result(
+                    "Sin páginas pendientes de OCR",
+                    {"processed": 0, "ok": 0, "suspicious": 0, "failed": 0}
+                )
+            # Agrupar por documento para abrir cada PDF una sola vez
+            by_doc = {}
+            for p in pending:
+                by_doc.setdefault(p["document_id"], []).append(p)
+            done = ok = still = failed = 0
+            detail = []
+            for did, pages in by_doc.items():
+                rel = pages[0]["relative_path"]
+                fp = root / rel
+                if not fp.is_file():
+                    failed += len(pages)
                     detail.append({
                         "document_id": did,
-                        "page_number": p["page_number"],
-                        "error": error_msg,
+                        "relative_path": rel,
+                        "pages": len(pages),
+                        "error": "archivo_no_encontrado",
                     })
-                elif cc == 0:
-                    quality = "ocr_required"
-                    failed += 1
-                    detail.append({
-                        "document_id": did,
-                        "page_number": p["page_number"],
-                        "error": "sin_texto",
-                    })
-                elif cc < 10:
-                    quality = "suspicious"
-                    still += 1
-                    detail.append({
-                        "document_id": did,
-                        "page_number": p["page_number"],
-                        "text": text,
-                        "quality": False,
-                    })
-                else:
-                    quality = "ok"
-                    ok += 1
-                    detail.append({
-                        "document_id": did,
-                        "page_number": p["page_number"],
-                        "text": text,
-                        "quality": True,
-                    })
-                repo.update_page_ocr(
-                    p["page_id"], text, "ocr", quality,
-                    None if quality == "ok" else (res["error"] or "ocr_baja_calidad"),
-                    res["ocr_engine"], res["ocr_language"], res["ocr_version"])
-                done += 1
-            if done % 25 == 0:
-                repo.commit()
-        repo.commit()
-        count = repo.rebuild_fts_index()
-        report = {
-            "processed": done,
-            "ok": ok,
-            "suspicious": still,
-            "failed": failed,
-            "indexed": count,
-        }
-        message = f"OCR finalizado: {done} páginas | ok={ok} | sospechosas={still} | sin texto/fallo={failed}"
-        return OperationResult.success_result(message, report)
+                    continue
+                for p in pages:
+                    res = ocrmod.ocr_pdf_page(fp, p["page_number"], dpi=args.dpi)
+                    text = res["text"]
+                    cc = len(text)
+                    if res["error"]:
+                        quality = "ocr_required"
+                        error_msg = res["error"] or "ocr_baja_calidad"
+                        failed += 1
+                        detail.append({
+                            "document_id": did,
+                            "page_number": p["page_number"],
+                            "error": error_msg,
+                        })
+                    elif cc == 0:
+                        quality = "ocr_required"
+                        failed += 1
+                        detail.append({
+                            "document_id": did,
+                            "page_number": p["page_number"],
+                            "error": "sin_texto",
+                        })
+                    elif cc < 10:
+                        quality = "suspicious"
+                        still += 1
+                        detail.append({
+                            "document_id": did,
+                            "page_number": p["page_number"],
+                            "text": text,
+                            "quality": False,
+                        })
+                    else:
+                        quality = "ok"
+                        ok += 1
+                        detail.append({
+                            "document_id": did,
+                            "page_number": p["page_number"],
+                            "text": text,
+                            "quality": True,
+                        })
+                    repo.update_page_ocr(
+                        p["page_id"], text, "ocr", quality,
+                        None if quality == "ok" else (res["error"] or "ocr_baja_calidad"),
+                        res["ocr_engine"], res["ocr_language"], res["ocr_version"],
+                        conn=conn)
+                    done += 1
+            count = repo.rebuild_fts_index(conn=conn)
+            report = {
+                "processed": done,
+                "ok": ok,
+                "suspicious": still,
+                "failed": failed,
+                "indexed": count,
+            }
+            message = f"OCR finalizado: {done} páginas | ok={ok} | sospechosas={still} | sin texto/fallo={failed}"
+            return OperationResult.success_result(message, report)
     except CollectionPathError as e:
         return OperationResult.error_result(str(e))
     except OCRNotAvailableError as e:

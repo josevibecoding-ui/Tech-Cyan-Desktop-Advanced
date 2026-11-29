@@ -58,7 +58,8 @@ def temp_repo(temp_dir):
     db_path = temp_dir / "test_documents.db"
     # Asegurar que el directorio padre existe
     db_path.parent.mkdir(parents=True, exist_ok=True)
-    repo = Repository(db_path=str(db_path))
+    # F1-D01: creación explícita para tests
+    repo = Repository(db_path=str(db_path), create_if_missing=True)
     yield repo
     repo.close()
 
@@ -326,6 +327,8 @@ def test_ocr_not_available_no_crash(temp_repo):
     # Este test verifica que la función no crash cuando Tesseract no está configurado
     # Al no tener colección configurada, debería retornar error gracefully
     # Con configuración TCDA_* aislada, OCR debería comportarse consistently
+    from documental.config import init_config
+    init_config({"TCDA_DATABASE_PATH": str(temp_repo.db_path)})
     args = type("Args", (), {"source": None, "limit": None, "dpi": 200})()
     result = cmd_ocr(args)
     # Debería retornar OperationResult con error, no lanzar excepción
@@ -433,6 +436,10 @@ def test_search_fts_basic(temp_repo):
 def test_validate_engine_empty(temp_repo):
     """Test: validate_engine en BD vacía retorna reporte estructurado."""
     from documental.cli import cmd_validate
+    from documental.config import init_config
+
+    # F-01: cmd_validate crea Repository() sin path; inyectar BD temporal via config.
+    init_config({"TCDA_DATABASE_PATH": str(temp_repo.db_path)})
 
     result = cmd_validate(type("Args", (), {})())
 
@@ -445,6 +452,30 @@ def test_validate_engine_empty(temp_repo):
         data = result.data
         # En BD vacía: integrity_sqlite viene anidado en data["report"]
         assert "integrity_sqlite" in data.get("report", {})
+
+
+@pytest.mark.isolated
+def test_repository_requires_configured_db_path():
+    """F-01: Repository sin configuracion de BD debe lanzar ConfigurationError."""
+    from documental.database import Repository, ConfigurationError
+
+    try:
+        Repository()
+        assert False, "F-01: Repository() sin configuracion debe lanzar ConfigurationError"
+    except ConfigurationError:
+        pass
+
+
+@pytest.mark.isolated
+def test_repository_rejects_relative_db_path():
+    """F-01: Repository con ruta relativa debe rechazarla con ConfigurationError."""
+    from documental.database import Repository, ConfigurationError
+
+    try:
+        Repository(db_path="relative/path.db")
+        assert False, "F-01: Repository con ruta relativa debe lanzar ConfigurationError"
+    except ConfigurationError:
+        pass
 
 
 # =============================================================================
@@ -726,7 +757,7 @@ def test_tcdai_no_tcda_vars_uses_defaults():
 
 
 @pytest.mark.isolated
-def test_ocr_environment_restore_after_exception():
+def test_ocr_environment_restore_after_exception(temp_repo):
     """Test: El estado del entorno se restaura tras una operación OCR, incluso ante excepciones.
 
     Verifica que las variables de entorno Tesseract no quedan modificadas
@@ -740,6 +771,8 @@ def test_ocr_environment_restore_after_exception():
     # Ejecutar una operación OCR que debería fallar gracefully
     # cuando Tesseract no está configurado adecuadamente
     from documental.cli import cmd_ocr
+    from documental.config import init_config
+    init_config({"TCDA_DATABASE_PATH": str(temp_repo.db_path)})
     args = type("Args", (), {"source": None, "limit": None, "dpi": 200})()
     result = cmd_ocr(args)
 
