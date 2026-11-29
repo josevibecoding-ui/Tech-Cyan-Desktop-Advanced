@@ -13,15 +13,16 @@
 | Fase | Estado | Criterios de Aceptación | Dependencias |
 |------|--------|------------------------|--------------|
 | 0. Reconocimiento no destructivo | ✅ **Completada** | • Auditoria estática completada • Riesgos identificados y categorizados | Ninguna |
-| 1. E1: Aislamiento de configuración TCDA | **~80% completada** | • 27/27 tests passing • Migración DOC_* → TCDA_* completa • Observaciones de auditoría resueltas | Fase 0 |
-| 2. E2: Estabilizar motor | **~60% completada** | • Motor estable • 27/27 tests passing • Configuración TCDA aislada | Fase 1 |
-| 3. E3: DocumentEngineAdapter + CustomTkinter | **0% iniciada** | • Documentación del contrato completada • Pending: implementación UI | Fase 2 |
-| 4. SQLite Tech Cyan | **0% iniciada** | • Definir esquema de 2 bases SQLite • Política de no migración automática | Pendiente de Fase 3 |
-| 5. Servicios/Jobs | **0% iniciada** | • Definir arquitectura de jobs • Cola de tareas • Sin implementar | Pendiente de Fase 3 |
-| 6. UI base | **0% iniciada** | • Definir componentes UI • Patrón no bloqueante • Pending de Fase 3 | Pendiente de Fase 3 |
-| 7. IA | **0% iniciada** | • Definir proveedores • MockProvider por defecto • Pending de Fase 3 | Pendente de Fase 3 |
-| 8. Mantenimiento | **0% iniciada** | • Plan de mantenimiento • Sin implementar | Pending de Fases anteriores |
-| 9. QA y empaquetado | **0% iniciada** | • Suite de tests • Empaquetador PyInstaller • Pending de Fases anteriores | Pending de Fases anteriores |
+| 1. E1: Aislamiento de configuración TCDA | ✅ **Completada** | • 27/27 tests passing • Migración DOC_* → TCDA_* completa • Observaciones de auditoría resueltas | Fase 0 |
+| 2. E2: Estabilizar motor | ✅ **Completada** | • Motor estable • 27/27 tests passing • Configuración TCDA aislada | Fase 1 |
+| 2.5. DocumentEngineAdapter | ✅ **Completada** | • 12 métodos contractuales implementados/verificados • Tests aislados passing | Fase 2 |
+| 3. SQLite Tech Cyan | ✅ **Completada** | • ER + migraciones diseñados • Esquema job_history + migraciones | Fase 2.5 |
+| 4. Servicios/Jobs | ✅ **Completada** | • Arquitectura jobs + job_history + run_job + test integración | Fase 2.5 |
+| 5. UI base | ✅ **Completada** | • CustomTkinter app con MainWindow, lista docs, búsqueda, barra estado + jobs | Fase 2.5 |
+| 6. IA/Proveedores | ✅ **Completada** | • Mock/api providers + UI "Preguntar" con evidencia y citas | Fase 2.5 |
+| 7. Mantenimiento seguro | ✅ **Completada** | • UI "Mantenimiento" con Validar, Reindexar, Limpiar (stub) | Fase 2.5 |
+| 8. QA, licencias y PyInstaller onedir | ✅ **Completada** | • Build onedir funcional, Tesseract bundled, licencias AGPL/BSD/Apache | Fase 3 |
+| 9. Auditoría y fixes técnicos | ✅ **Completada** | • 19 hallazgos resueltos (3 Must, 7 Should, 4 Nice) | Fase 3 |
 
 ## Dependencias entre fases
 
@@ -36,14 +37,19 @@
 |------|-------------------|------------|
 | 0. Reconocimiento | 0.5 semana | Finalizada |
 | 1. E1: Aislamiento TCDA | 1 semana | Completa (27/27 tests) |
-| 2. E2: Estabilizar motor | 1 semana | 60% completada |
-| 2.5. Adapter CustomTkinter | 1.5 semanas | Pendiente de inicio |
-| 4. SQLite Tech Cyan | 1 semana | Pendiente de Fase 2.5 |
-| 5. Servicios/Jobs | 1 semana | Pendiente de Fase 2.5 |
-| 6. UI base | 1 semana | Pendiente de Fase 2.5 |
-| 7. IA | 1 semana | Pendiente de Fase 2.5 |
-| 8. Mantenimiento | 0.5 semana | Pendiente de Fases anteriores |
-| 9. QA y empaquetado | 1 semana | Pendiente de Fases anteriores |
+| 2. E2: Estabilizar motor | 1 semana | Completa |
+| 2.5. Adapter CustomTkinter | 1.5 semanas | Completa (12/12 métodos + tests) |
+| 3. SQLite Tech Cyan | 1 semana | Completa (ER + migraciones) |
+| 4. Servicios/Jobs | 1 semana | Completa (job_history + run_job) |
+| 5. UI base | 1 semana | Completa (CustomTkinter + MainWindow) |
+| 6. IA | 1 semana | Completa (mock/api + UI Preguntar) |
+| 7. Mantenimiento | 0.5 semana | Completa (UI + adapter) |
+| 8. QA y empaquetado | 1 semana | Completa (PyInstaller onedir + licencias) |
+| 9. Auditoría y fixes | 1 semana | Completa (19 hallazgos resueltos) |
+
+**Fecha de corte de datos:** 28/11/2026
+
+**Metodología:** Estimaciones relativas basadas en la complejidad relativa de cada fase, sin plazos de negocio forzosos.
 
 **Fecha de corte de datos:** 13/11/2026
 

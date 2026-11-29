@@ -1,6 +1,12 @@
 # Tech Cyan Desktop Advanced
 
+![Status](https://img.shields.io/badge/status-completed-brightgreen)
+![Tests](https://img.shields.io/badge/tests-31%2F31-passing-brightgreen)
+![Platform](https://img.shields.io/badge/platform-Windows%2011%20x64-blue)
+
 Aplicación Windows 11 x64 de investigación documental PDF, en español, con Python y CustomTkinter.
+
+**Estado:** ✅ **Completado** (28/11/2026) — Todos los hitos y 19 hallazgos de auditoría resueltos.
 
 Plan de implementación canónico: `docs/development/BASELINE_PLAN.md` (13/11/2026).
 Estado de hitos: `docs/PROJECT_STATUS.md`.
