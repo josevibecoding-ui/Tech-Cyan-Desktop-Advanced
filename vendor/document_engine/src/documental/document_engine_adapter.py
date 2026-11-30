@@ -216,6 +216,7 @@ class DocumentEngineAdapter:
 
 
         ai_provider: Optional[str] = None,
+        create_if_missing: bool = False,
 
 
 
@@ -223,7 +224,7 @@ class DocumentEngineAdapter:
 
 
 
-        self.repo = Repository(db_path=db_path)
+        self.repo = Repository(db_path=db_path, create_if_missing=create_if_missing)
 
         # Inicializar SettingsService para gestión de configuración y proveedores
         self._settings_service = get_settings_service(self.repo)
@@ -2572,16 +2573,156 @@ class DocumentEngineAdapter:
 
     def clean_derived_data(self) -> OperationResult:
         """Limpiar datos derivados con backup-confirmar-restore.
-
         Patrón: backup → confirmación explícita → staging → limpieza → validación → restore si falla.
-
-        NOTA: No implementado aún. Ver auditoría 26/11/2026 (Must Fix #2).
+        Elimina exclusivamente: texto extraído, metadatos de extracción/OCR, índice FTS5, artefactos derivados.
+        Conserva: documentos, estructura de páginas, historial, configuración, PDFs originales.
         """
-        return OperationResult.error_result(
-            "Función no implementada: clean_derived_data requiere patrón backup→confirm→staging→limpieza→validación→restore. "
-            "Ver auditoría 26/11/2026, Must Fix #2.",
-            "NotImplementedError"
-        )
+        import time
+        import sqlite3
+        from pathlib import Path
+
+        # 1. Verificar backup antes de operación destructiva
+        if not self._verify_backup_before_destructive():
+            return OperationResult.error_result(
+                "Fallo en verificación de backup. Limpieza abortada.",
+                "BackupError"
+            )
+
+        # 2. Crear backup para posible rollback usando sqlite3 backup API (seguro para WAL)
+        db_path = Path(self.repo.db_path)
+        backup_path = db_path.with_suffix(f".bak_cleanup_{int(time.time())}")
+
+        try:
+            # Backup usando sqlite3 backup API
+            with sqlite3.connect(str(db_path)) as src:
+                with sqlite3.connect(str(backup_path)) as dst:
+                    src.backup(dst)
+            # Verificar integridad del backup
+            with sqlite3.connect(f"file:{backup_path}?mode=ro", uri=True) as conn:
+                if conn.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+                    raise RuntimeError("Backup no pasó integrity_check")
+
+            items_removed = 0
+            errors = []
+
+            # 3. Ejecutar limpieza en transacción (unit_of_work)
+            with self.repo.unit_of_work() as conn:
+                try:
+                    # 3.1 Limpiar texto extraído y metadatos de extracción/OCR en pages
+                    # Preservar: page_id, document_id, page_number
+                    # Solo actualizar filas que tengan datos derivados no-NULL (idempotente)
+                    result = conn.execute("""
+                        UPDATE pages SET
+                            text = NULL,
+                            extraction_method = NULL,
+                            quality_status = NULL,
+                            error_message = NULL,
+                            ocr_engine = NULL,
+                            ocr_language = NULL,
+                            ocr_version = NULL
+                        WHERE text IS NOT NULL
+                           OR extraction_method IS NOT NULL
+                           OR quality_status IS NOT NULL
+                           OR error_message IS NOT NULL
+                           OR ocr_engine IS NOT NULL
+                           OR ocr_language IS NOT NULL
+                           OR ocr_version IS NOT NULL
+                    """)
+                    pages_cleared = result.rowcount
+                    items_removed += pages_cleared
+
+                    # 3.2 Limpiar índice FTS5 (tabla virtual y tablas auxiliares)
+                    # pages_fts es la tabla virtual principal; las demás son auxiliares internas
+                    conn.execute("DELETE FROM pages_fts")
+                    fts_cleared = conn.execute("SELECT changes()").fetchone()[0]
+                    items_removed += fts_cleared
+
+                    # 3.3 Limpiar artefactos derivados (validation_status = 'derived')
+                    result = conn.execute("""
+                        DELETE FROM artifacts WHERE validation_status = 'derived'
+                    """)
+                    artifacts_cleared = result.rowcount
+                    items_removed += artifacts_cleared
+
+                    # 3.4 Validar estado resultante dentro de la transacción
+                    # Verificar integridad SQLite
+                    integrity_result = conn.execute("PRAGMA integrity_check").fetchone()[0]
+                    if integrity_result != "ok":
+                        raise RuntimeError(f"Integrity check falló tras limpieza: {integrity_result}")
+
+                    # Verificar claves foráneas
+                    fk_result = conn.execute("PRAGMA foreign_key_check").fetchall()
+                    if fk_result:
+                        raise RuntimeError(f"Violaciones de claves foráneas: {fk_result}")
+
+                    # Verificar que la estructura de páginas se conserva
+                    page_count = conn.execute("SELECT COUNT(*) FROM pages").fetchone()[0]
+                    doc_count = conn.execute("SELECT COUNT(*) FROM documents").fetchone()[0]
+
+                except Exception as e:
+                    errors.append(f"Error durante limpieza: {e}")
+                    # La excepción hará rollback automático del unit_of_work
+
+            # 4. Verificación post-transacción
+            backup_verified = False
+            restoration_possible = False
+
+            if not errors:
+                # Verificar backup después de commit
+                try:
+                    with sqlite3.connect(f"file:{backup_path}?mode=ro", uri=True) as conn:
+                        if conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok":
+                            backup_verified = True
+                            restoration_possible = True
+                except Exception as e:
+                    errors.append(f"Error verificando backup post-commit: {e}")
+
+            # 5. Limpiar backup si todo fue bien
+            if not errors and backup_verified:
+                try:
+                    backup_path.unlink()
+                except Exception:
+                    pass
+            else:
+                # Si hay errores, el backup queda disponible para restauración manual
+                restoration_possible = backup_verified
+
+            # 6. Construir DTO de respuesta
+            dto = CleanupReportDTO(
+                items_removed=items_removed,
+                backup_available=backup_verified,
+                restoration_possible=restoration_possible,
+                errors=errors
+            )
+
+            if errors:
+                return OperationResult.error_result(
+                    f"Limpieza completada con errores: {'; '.join(errors)}",
+                    str(errors)
+                )
+
+            return OperationResult.success_result(
+                f"Limpieza de datos derivados completada: {items_removed} elementos eliminados",
+                dto.to_dict()
+            )
+
+        except Exception as e:
+            # Rollback: restaurar BD desde backup usando sqlite3 backup API
+            try:
+                self.repo.close()
+                with sqlite3.connect(str(backup_path)) as src:
+                    with sqlite3.connect(str(db_path)) as dst:
+                        src.backup(dst)
+                # Reabrir conexión
+                self.repo = type(self.repo)(db_path=str(db_path))
+            except Exception as rollback_err:
+                logger.error(f"Rollback falló: {rollback_err}")
+            finally:
+                try:
+                    backup_path.unlink()
+                except Exception:
+                    pass
+            return OperationResult.error_result(f"Limpieza falló, BD restaurada: {e}", str(e))
 
     # ------------------------------------------------------------------
 

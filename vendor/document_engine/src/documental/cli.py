@@ -162,8 +162,8 @@ def cmd_update(args):
             raise CollectionPathError(f"No accesible: {source}")
         use_ocr = not args.no_ocr
         
-        with repo.unit_of_work():
-            result = update_collection(repo, sp, use_ocr)
+        with repo.unit_of_work() as conn:
+            result = update_collection(repo, sp, use_ocr, conn=conn)
         return result
     except CollectionPathError:
         raise
@@ -241,7 +241,7 @@ def cmd_rebuild_index(args) -> OperationResult:
     """Reconstruir índice FTS5 y retornar reporte como OperationResult."""
     repo = Repository()
     try:
-        with repo.unit_of_work():
+        with repo.unit_of_work() as conn:
             count = repo.rebuild_fts_index(conn=conn)
         return OperationResult.success_result(
             "Índice FTS5 reconstruido",
