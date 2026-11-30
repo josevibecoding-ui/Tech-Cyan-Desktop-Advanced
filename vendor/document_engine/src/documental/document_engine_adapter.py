@@ -371,7 +371,6 @@ class DocumentEngineAdapter:
         Retorna True si la copia pasa integrity_check == 'ok', False en caso contrario.
         La copia se elimina tras la verificación.
         """
-        import shutil
         import time
         import sqlite3
         from pathlib import Path
@@ -384,12 +383,23 @@ class DocumentEngineAdapter:
         backup_path = db_path.with_suffix(f".bak_{int(time.time())}")
 
         try:
-            # 1. Copia at�mica (shutil.copy2 copia archivo + WAL si existe)
-            shutil.copy2(db_path, backup_path)
+            # 1. Copia previa con SQLite Backup API (segura para WAL)
+            verify_src = sqlite3.connect(str(db_path))
+            try:
+                verify_dst = sqlite3.connect(str(backup_path))
+                try:
+                    verify_src.backup(verify_dst)
+                finally:
+                    verify_dst.close()
+            finally:
+                verify_src.close()
 
             # 2. Abrir copia en modo read-only y verificar integridad
-            with sqlite3.connect(f"file:{backup_path}?mode=ro", uri=True) as conn:
+            conn = sqlite3.connect(f"file:{backup_path}?mode=ro", uri=True)
+            try:
                 result = conn.execute("PRAGMA integrity_check").fetchone()[0]
+            finally:
+                conn.close()
 
             if result == "ok":
                 logger.info(f"Backup verificado OK: {backup_path}")
@@ -2571,9 +2581,46 @@ class DocumentEngineAdapter:
 
 
 
+    @staticmethod
+    def _snapshot_from_connection(conn):
+        """Snapshot lógico determinista (esquema y filas) para validar restauraciones."""
+        schema = conn.execute(
+            "SELECT type, name, sql FROM sqlite_master "
+            "WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name"
+        ).fetchall()
+        tables = [row[0] for row in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' "
+            "AND name NOT LIKE 'sqlite_%' ORDER BY name"
+        )]
+        rows = {}
+        for name in tables:
+            quoted = '"' + name.replace('"', '""') + '"'
+            rows[name] = sorted(conn.execute(f"SELECT * FROM {quoted}").fetchall(), key=repr)
+        return schema, rows
+
+    def _after_restore_copy(self, db_path):
+        """Punto de extensión privado; por defecto no altera la base restaurada."""
+        return None
+
+    def _verify_restored_database(self, db_path, expected_snapshot):
+        """Verifica integridad, claves foráneas y contenido contra el backup."""
+        import sqlite3
+        from pathlib import Path
+
+        conn = sqlite3.connect(f"file:{Path(db_path)}?mode=ro", uri=True)
+        try:
+            if conn.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+                raise RuntimeError("Base restaurada no pasó integrity_check")
+            if conn.execute("PRAGMA foreign_key_check").fetchall():
+                raise RuntimeError("Base restaurada con violaciones de claves foráneas")
+            if self._snapshot_from_connection(conn) != expected_snapshot:
+                raise RuntimeError("Contenido restaurado no coincide con el backup")
+        finally:
+            conn.close()
+        return True
+
     def clean_derived_data(self) -> OperationResult:
-        """Limpiar datos derivados con backup-confirmar-restore.
-        Patrón: backup → confirmación explícita → staging → limpieza → validación → restore si falla.
+        """Limpiar datos derivados con backup verificado y restauración confirmada.
         Elimina exclusivamente: texto extraído, metadatos de extracción/OCR, índice FTS5, artefactos derivados.
         Conserva: documentos, estructura de páginas, historial, configuración, PDFs originales.
         """
@@ -2581,36 +2628,180 @@ class DocumentEngineAdapter:
         import sqlite3
         from pathlib import Path
 
-        # 1. Verificar backup antes de operación destructiva
-        if not self._verify_backup_before_destructive():
-            return OperationResult.error_result(
-                "Fallo en verificación de backup. Limpieza abortada.",
-                "BackupError"
-            )
-
-        # 2. Crear backup para posible rollback usando sqlite3 backup API (seguro para WAL)
         db_path = Path(self.repo.db_path)
         backup_path = db_path.with_suffix(f".bak_cleanup_{int(time.time())}")
+        backup_state = "absent"
+        backup_verified = False
+        expected_snapshot = None
+        restore_copied = False
+        restore_verified = False
+        errors = []
+        items_removed = 0
 
+        def has_valid_backup():
+            try:
+                return (backup_verified and backup_state != "deleted"
+                        and backup_path.exists() and backup_path.stat().st_size > 0)
+            except OSError:
+                return False
+
+        def remove_backup_files(authorized):
+            nonlocal backup_state
+            if not authorized or not has_valid_backup():
+                return []
+            cleanup_errors = []
+            candidates = (
+                backup_path,
+                backup_path.with_name(backup_path.name + "-wal"),
+                backup_path.with_name(backup_path.name + "-shm"),
+            )
+            for candidate in candidates:
+                try:
+                    if candidate.exists():
+                        candidate.unlink()
+                except Exception as e:
+                    cleanup_errors.append(f"No se pudo eliminar backup temporal {candidate.name}: {e}")
+            if not cleanup_errors:
+                backup_state = "deleted"
+            return cleanup_errors
+
+        def build(success, message, error=None):
+            # Estado final real: la copia solo se declara disponible si aún puede usarse.
+            available = has_valid_backup()
+            dto = CleanupReportDTO(
+                items_removed=items_removed,
+                backup_available=available,
+                restoration_possible=available,
+                errors=list(errors),
+            )
+            return OperationResult(
+                success=success,
+                message=message,
+                data=dto.to_dict(),
+                error=error,
+            )
+
+        def recover(original_error):
+            nonlocal backup_state, items_removed, restore_copied, restore_verified
+            items_removed = 0
+            restore_error = None
+            verification_error = None
+            reopen_error = None
+            cleanup_errors = []
+
+            if not has_valid_backup():
+                errors.append("No existe backup válido para restauración")
+                return build(
+                    False,
+                    f"Limpieza falló y restauración no disponible: {original_error}; BD original conservada",
+                    str(original_error),
+                )
+
+            try:
+                self.repo.close()
+                src = sqlite3.connect(str(backup_path))
+                try:
+                    dst = sqlite3.connect(str(db_path))
+                    try:
+                        src.backup(dst)
+                    finally:
+                        dst.close()
+                finally:
+                    src.close()
+                restore_copied = True
+                backup_state = "restore_copied"
+                self._after_restore_copy(db_path)
+                self._verify_restored_database(db_path, expected_snapshot)
+                restore_verified = True
+                backup_state = "restore_verified"
+            except Exception as e:
+                if restore_copied:
+                    verification_error = e
+                    errors.append(f"Verificación de restauración fallida: {e}")
+                else:
+                    restore_error = e
+                    errors.append(f"Restauración fallida: {e}")
+
+            try:
+                self.repo = type(self.repo)(db_path=str(db_path))
+            except Exception as e:
+                reopen_error = e
+                errors.append(f"No se pudo reabrir repositorio tras restauración: {e}")
+
+            if restore_error is not None:
+                message = (f"Limpieza falló y restauración no disponible: {original_error}; "
+                           f"backup válido conservado en {backup_path.name}: {restore_error}")
+            elif verification_error is not None or reopen_error is not None:
+                detail = verification_error or reopen_error
+                message = (f"Limpieza falló; restauración no verificada: {original_error}; "
+                           f"backup válido conservado en {backup_path.name}: {detail}")
+            else:
+                cleanup_errors = remove_backup_files(True)
+                errors.extend(cleanup_errors)
+                message = f"Limpieza falló, BD restaurada y verificada: {original_error}"
+                if cleanup_errors:
+                    message += f"; {'; '.join(cleanup_errors)}"
+            return build(False, message, str(original_error))
+
+        # 1. Verificación previa: nunca activa restauración.
+        if not self._verify_backup_before_destructive():
+            errors.append("No se pudo verificar la capacidad de backup antes de la limpieza")
+            return build(False, "Fallo en verificación de backup. Limpieza abortada.", "BackupError")
+
+        # 2. Crear backup. Un fallo aquí aborta sin abrir la ruta ausente ni restaurar.
         try:
-            # Backup usando sqlite3 backup API
-            with sqlite3.connect(str(db_path)) as src:
-                with sqlite3.connect(str(backup_path)) as dst:
+            src = sqlite3.connect(str(db_path))
+            try:
+                dst = sqlite3.connect(str(backup_path))
+                try:
                     src.backup(dst)
-            # Verificar integridad del backup
-            with sqlite3.connect(f"file:{backup_path}?mode=ro", uri=True) as conn:
+                finally:
+                    dst.close()
+            finally:
+                src.close()
+        except Exception as e:
+            errors.append(f"Error creando backup: {e}")
+            return build(
+                False,
+                f"Limpieza abortada: no se pudo crear el backup; BD original intacta: {e}",
+                str(e),
+            )
+        backup_state = "created"
+        try:
+            if not backup_path.exists() or backup_path.stat().st_size == 0:
+                raise RuntimeError("archivo de backup ausente o vacío")
+        except Exception as e:
+            errors.append(f"Backup creado pero no utilizable: {e}")
+            return build(
+                False,
+                f"Limpieza abortada: backup no utilizable; BD original intacta: {e}",
+                str(e),
+            )
+
+        # 3. Verificar backup y capturar el snapshot que debe poder restaurarse.
+        try:
+            conn = sqlite3.connect(f"file:{backup_path}?mode=ro", uri=True)
+            try:
                 if conn.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
                     raise RuntimeError("Backup no pasó integrity_check")
+                expected_snapshot = self._snapshot_from_connection(conn)
+            finally:
+                conn.close()
+        except Exception as e:
+            errors.append(f"Backup no verificado: {e}")
+            backup_state = "suspect"
+            return build(
+                False,
+                f"Limpieza abortada: backup no verificado y conservado; BD original intacta: {e}",
+                str(e),
+            )
+        backup_verified = True
+        backup_state = "verified"
 
-            items_removed = 0
-            errors = []
-
-            # 3. Ejecutar limpieza en transacción (unit_of_work)
+        # 4. Limpieza transaccional; cualquier fallo activa recuperación verificada.
+        try:
             with self.repo.unit_of_work() as conn:
                 try:
-                    # 3.1 Limpiar texto extraído y metadatos de extracción/OCR en pages
-                    # Preservar: page_id, document_id, page_number
-                    # Solo actualizar filas que tengan datos derivados no-NULL (idempotente)
                     result = conn.execute("""
                         UPDATE pages SET
                             text = NULL,
@@ -2628,101 +2819,54 @@ class DocumentEngineAdapter:
                            OR ocr_language IS NOT NULL
                            OR ocr_version IS NOT NULL
                     """)
-                    pages_cleared = result.rowcount
-                    items_removed += pages_cleared
+                    items_removed += result.rowcount
 
-                    # 3.2 Limpiar índice FTS5 (tabla virtual y tablas auxiliares)
-                    # pages_fts es la tabla virtual principal; las demás son auxiliares internas
                     conn.execute("DELETE FROM pages_fts")
                     fts_cleared = conn.execute("SELECT changes()").fetchone()[0]
                     items_removed += fts_cleared
 
-                    # 3.3 Limpiar artefactos derivados (validation_status = 'derived')
                     result = conn.execute("""
                         DELETE FROM artifacts WHERE validation_status = 'derived'
                     """)
-                    artifacts_cleared = result.rowcount
-                    items_removed += artifacts_cleared
+                    items_removed += result.rowcount
 
-                    # 3.4 Validar estado resultante dentro de la transacción
-                    # Verificar integridad SQLite
-                    integrity_result = conn.execute("PRAGMA integrity_check").fetchone()[0]
-                    if integrity_result != "ok":
-                        raise RuntimeError(f"Integrity check falló tras limpieza: {integrity_result}")
-
-                    # Verificar claves foráneas
-                    fk_result = conn.execute("PRAGMA foreign_key_check").fetchall()
-                    if fk_result:
-                        raise RuntimeError(f"Violaciones de claves foráneas: {fk_result}")
-
-                    # Verificar que la estructura de páginas se conserva
-                    page_count = conn.execute("SELECT COUNT(*) FROM pages").fetchone()[0]
-                    doc_count = conn.execute("SELECT COUNT(*) FROM documents").fetchone()[0]
-
+                    if conn.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+                        raise RuntimeError("Integrity check falló tras limpieza")
+                    if conn.execute("PRAGMA foreign_key_check").fetchall():
+                        raise RuntimeError("Violaciones de claves foráneas tras limpieza")
+                    conn.execute("SELECT COUNT(*) FROM pages").fetchone()[0]
+                    conn.execute("SELECT COUNT(*) FROM documents").fetchone()[0]
                 except Exception as e:
                     errors.append(f"Error durante limpieza: {e}")
-                    # La excepción hará rollback automático del unit_of_work
-
-            # 4. Verificación post-transacción
-            backup_verified = False
-            restoration_possible = False
-
-            if not errors:
-                # Verificar backup después de commit
-                try:
-                    with sqlite3.connect(f"file:{backup_path}?mode=ro", uri=True) as conn:
-                        if conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok":
-                            backup_verified = True
-                            restoration_possible = True
-                except Exception as e:
-                    errors.append(f"Error verificando backup post-commit: {e}")
-
-            # 5. Limpiar backup si todo fue bien
-            if not errors and backup_verified:
-                try:
-                    backup_path.unlink()
-                except Exception:
-                    pass
-            else:
-                # Si hay errores, el backup queda disponible para restauración manual
-                restoration_possible = backup_verified
-
-            # 6. Construir DTO de respuesta
-            dto = CleanupReportDTO(
-                items_removed=items_removed,
-                backup_available=backup_verified,
-                restoration_possible=restoration_possible,
-                errors=errors
-            )
-
-            if errors:
-                return OperationResult.error_result(
-                    f"Limpieza completada con errores: {'; '.join(errors)}",
-                    str(errors)
-                )
-
-            return OperationResult.success_result(
-                f"Limpieza de datos derivados completada: {items_removed} elementos eliminados",
-                dto.to_dict()
-            )
-
+                    raise
         except Exception as e:
-            # Rollback: restaurar BD desde backup usando sqlite3 backup API
+            return recover(e)
+
+        # 5. Verificación post-commit del backup; fallo también activa recuperación.
+        try:
+            conn = sqlite3.connect(f"file:{backup_path}?mode=ro", uri=True)
             try:
-                self.repo.close()
-                with sqlite3.connect(str(backup_path)) as src:
-                    with sqlite3.connect(str(db_path)) as dst:
-                        src.backup(dst)
-                # Reabrir conexión
-                self.repo = type(self.repo)(db_path=str(db_path))
-            except Exception as rollback_err:
-                logger.error(f"Rollback falló: {rollback_err}")
+                if conn.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+                    raise RuntimeError("Backup post-commit no pasó integrity_check")
             finally:
-                try:
-                    backup_path.unlink()
-                except Exception:
-                    pass
-            return OperationResult.error_result(f"Limpieza falló, BD restaurada: {e}", str(e))
+                conn.close()
+        except Exception as e:
+            errors.append(f"Error verificando backup post-commit: {e}")
+            return recover(e)
+
+        # 6. Solo una limpieza confirmada autoriza eliminar el backup.
+        cleanup_errors = remove_backup_files(True)
+        errors.extend(cleanup_errors)
+        if cleanup_errors:
+            return build(
+                False,
+                f"Limpieza completada con errores de temporales: {'; '.join(cleanup_errors)}",
+                str(cleanup_errors),
+            )
+        return build(
+            True,
+            f"Limpieza de datos derivados completada: {items_removed} elementos eliminados",
+        )
 
     # ------------------------------------------------------------------
 

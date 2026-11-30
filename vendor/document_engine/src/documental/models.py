@@ -204,7 +204,7 @@ class CleanupReportDTO:
     """Estructura de retorno de clean_derived_data."""
     items_removed: int = 0
     backup_available: bool = False
-    restoration_possible: bool = True
+    restoration_possible: bool = False
     errors: List[str] = field(default_factory=list)
 
     def to_dict(self) -> Dict[str, Any]:

@@ -84,6 +84,24 @@ class TestContext:
         return False
 
 
+def run_with_backup_observation(action):
+    """Ejecuta una acción registrando aperturas RW/RO del backup principal."""
+    seen = []
+    real_connect = sqlite3.connect
+
+    def wrapper(*args, **kwargs):
+        target = str(args[0]) if args else str(kwargs.get("database", ""))
+        if "bak_cleanup_" in target:
+            seen.append("ro" if "mode=ro" in target else "rw")
+        return real_connect(*args, **kwargs)
+
+    sqlite3.connect = wrapper
+    try:
+        return action(), seen
+    finally:
+        sqlite3.connect = real_connect
+
+
 def create_test_pdf(path, content=b"dummy pdf content"):
     """Crear un PDF de prueba simple."""
     with open(path, 'wb') as f:
@@ -303,7 +321,7 @@ def test_c03_execute_cleanup():
 
 
 def test_c04_verify_backup():
-    """C04: Verificar backup mediante SQLite Backup API."""
+    """C04: Backup creado y verificado; disponibilidad final reportada con precisión."""
     result = {"id": "C04", "state": "NOT_RUN", "evidence": ""}
     
     with TestContext("c04_") as ctx:
@@ -311,20 +329,28 @@ def test_c04_verify_backup():
             ctx.create_adapter()
             insert_test_data(ctx.repo)
             
-            # Ejecutar limpieza y verificar que backup_available es True
-            cleanup_result = ctx.adapter.clean_derived_data()
+            cleanup_result, seen = run_with_backup_observation(ctx.adapter.clean_derived_data)
+            rw = seen.count("rw")
+            ro = seen.count("ro")
+            residual = list(Path(ctx.temp_dir).glob("*.bak_cleanup_*"))
+            data = cleanup_result.data or {}
+            available = data.get("backup_available")
+            possible = data.get("restoration_possible")
             
-            if cleanup_result.success and cleanup_result.data:
-                backup_available = cleanup_result.data.get("backup_available", False)
-                if backup_available:
-                    result["state"] = "PASS"
-                    result["evidence"] = "Backup creado y verificado correctamente (backup_available=True)"
-                else:
-                    result["state"] = "FAIL"
-                    result["evidence"] = "backup_available es False tras limpieza exitosa"
+            # El backup se crea, se verifica y se elimina: el DTO describe el estado final.
+            if (cleanup_result.success and rw == 1 and ro >= 1 and not residual
+                    and available is False and possible is False):
+                result["state"] = "PASS"
+                result["evidence"] = (
+                    f"Backup creado (RW={rw}) y verificado (RO={ro}); eliminado sin residuales; "
+                    f"DTO final: backup_available={available}, restoration_possible={possible}"
+                )
             else:
                 result["state"] = "FAIL"
-                result["evidence"] = f"Limpieza no exitosa: {cleanup_result.error if cleanup_result.error else 'sin datos'}"
+                result["evidence"] = (
+                    f"success={cleanup_result.success}; RW={rw}; RO={ro}; residuales="
+                    f"{[p.name for p in residual]}; datos={data}; error={cleanup_result.error}"
+                )
         except Exception as e:
             result["state"] = "ERROR"
             result["evidence"] = f"Test error: {e}"
@@ -333,7 +359,7 @@ def test_c04_verify_backup():
 
 
 def test_c05_integrity_check_backup():
-    """C05: Ejecutar integrity_check sobre backup."""
+    """C05: Verificación del backup antes y después del commit."""
     result = {"id": "C05", "state": "NOT_RUN", "evidence": ""}
     
     with TestContext("c05_") as ctx:
@@ -341,21 +367,25 @@ def test_c05_integrity_check_backup():
             ctx.create_adapter()
             insert_test_data(ctx.repo)
             
-            cleanup_result = ctx.adapter.clean_derived_data()
+            cleanup_result, seen = run_with_backup_observation(ctx.adapter.clean_derived_data)
+            ro = seen.count("ro")
+            data = cleanup_result.data or {}
             
-            if cleanup_result.success:
-                # El backup se elimina si todo va bien, pero durante la operación se verifica
-                # Verificamos que el adapter hizo la verificación (backup_available=True implica integrity_check=ok)
-                backup_available = cleanup_result.data.get("backup_available", False)
-                if backup_available:
-                    result["state"] = "PASS"
-                    result["evidence"] = "Backup verificado con integrity_check == 'ok' (implícito en backup_available=True)"
-                else:
-                    result["state"] = "FAIL"
-                    result["evidence"] = "Backup no verificado"
+            # success=True implica que ambas verificaciones RO pasaron; el backup ya se eliminó.
+            if (cleanup_result.success and ro >= 2
+                    and data.get("backup_available") is False
+                    and data.get("restoration_possible") is False):
+                result["state"] = "PASS"
+                result["evidence"] = (
+                    f"Verificaciones RO del backup={ro} (inicial y post-commit); "
+                    f"integrity_check superado; backup eliminado; datos finales={data}"
+                )
             else:
                 result["state"] = "FAIL"
-                result["evidence"] = f"Limpieza falló: {cleanup_result.error}"
+                result["evidence"] = (
+                    f"success={cleanup_result.success}; RO={ro}; datos={data}; "
+                    f"error={cleanup_result.error}"
+                )
         except Exception as e:
             result["state"] = "ERROR"
             result["evidence"] = f"Test error: {e}"
@@ -977,6 +1007,168 @@ def test_c24_verify_schema_unchanged():
 
 
 # ============================================================================
+# BLOQUE 6B: VALOR PREDETERMINADO DEL DTO
+# ============================================================================
+
+def test_dto11_default_construction():
+    """DTO-11: construcción sin argumentos con indicadores coherentes."""
+    result = {"id": "DTO-11", "state": "NOT_RUN", "evidence": ""}
+    try:
+        dto = documental.models.CleanupReportDTO()
+        if (dto.backup_available is False and dto.restoration_possible is False
+                and dto.items_removed == 0 and dto.errors == []):
+            result["state"] = "PASS"
+            result["evidence"] = (
+                f"backup_available={dto.backup_available}, "
+                f"restoration_possible={dto.restoration_possible}, "
+                f"items_removed={dto.items_removed}, errors={dto.errors}"
+            )
+        else:
+            result["state"] = "FAIL"
+            result["evidence"] = f"Valores por defecto incoherentes: {dto}"
+    except Exception as e:
+        result["state"] = "ERROR"
+        result["evidence"] = f"Test error: {e}"
+    return result
+
+
+def test_dto12_independent_lists():
+    """DTO-12: la lista errors no se comparte entre instancias."""
+    result = {"id": "DTO-12", "state": "NOT_RUN", "evidence": ""}
+    try:
+        first = documental.models.CleanupReportDTO()
+        second = documental.models.CleanupReportDTO()
+        first.errors.append("error_de_prueba")
+        if first.errors == ["error_de_prueba"] and second.errors == []:
+            result["state"] = "PASS"
+            result["evidence"] = f"primero={first.errors}; segundo={second.errors}"
+        else:
+            result["state"] = "FAIL"
+            result["evidence"] = f"Estado mutable compartido: primero={first.errors}, segundo={second.errors}"
+    except Exception as e:
+        result["state"] = "ERROR"
+        result["evidence"] = f"Test error: {e}"
+    return result
+
+
+def test_dto13_explicit_construction():
+    """DTO-13: los valores explícitos coherentes se conservan."""
+    result = {"id": "DTO-13", "state": "NOT_RUN", "evidence": ""}
+    try:
+        with_backup = documental.models.CleanupReportDTO(
+            items_removed=3, backup_available=True,
+            restoration_possible=True, errors=["aviso"])
+        without_backup = documental.models.CleanupReportDTO(
+            items_removed=0, backup_available=False,
+            restoration_possible=False)
+        ok = (with_backup.items_removed == 3
+              and with_backup.backup_available is True
+              and with_backup.restoration_possible is True
+              and with_backup.errors == ["aviso"]
+              and without_backup.backup_available is False
+              and without_backup.restoration_possible is False)
+        if ok:
+            result["state"] = "PASS"
+            result["evidence"] = f"con_backup={with_backup}; sin_backup={without_backup}"
+        else:
+            result["state"] = "FAIL"
+            result["evidence"] = f"Valores explícitos alterados: {with_backup}; {without_backup}"
+    except Exception as e:
+        result["state"] = "ERROR"
+        result["evidence"] = f"Test error: {e}"
+    return result
+
+
+def test_dto14_default_serialization():
+    """DTO-14: to_dict conserva booleanos sobre el valor predeterminado."""
+    result = {"id": "DTO-14", "state": "NOT_RUN", "evidence": ""}
+    try:
+        data = documental.models.CleanupReportDTO().to_dict()
+        if (data.get("backup_available") is False
+                and data.get("restoration_possible") is False
+                and isinstance(data.get("backup_available"), bool)
+                and isinstance(data.get("restoration_possible"), bool)
+                and data.get("items_removed") == 0 and data.get("errors") == []):
+            result["state"] = "PASS"
+            result["evidence"] = f"to_dict()={data}"
+        else:
+            result["state"] = "FAIL"
+            result["evidence"] = f"Serialización predeterminada incorrecta: {data}"
+    except Exception as e:
+        result["state"] = "ERROR"
+        result["evidence"] = f"Test error: {e}"
+    return result
+
+
+def test_dto15_from_dict():
+    """DTO-15: reconstrucción completa y con clave ausente."""
+    result = {"id": "DTO-15", "state": "NOT_RUN", "evidence": ""}
+    try:
+        complete = documental.models.CleanupReportDTO.from_dict({
+            "items_removed": 4, "backup_available": True,
+            "restoration_possible": True, "errors": ["a", "b"]})
+        partial = documental.models.CleanupReportDTO.from_dict({
+            "items_removed": 1, "backup_available": False, "errors": []})
+        ok = (complete.items_removed == 4
+              and complete.backup_available is True
+              and complete.restoration_possible is True
+              and complete.errors == ["a", "b"]
+              and partial.backup_available is False
+              and partial.restoration_possible is False
+              and partial.items_removed == 1 and partial.errors == [])
+        if ok:
+            result["state"] = "PASS"
+            result["evidence"] = f"completo={complete.to_dict()}; parcial={partial.to_dict()}"
+        else:
+            result["state"] = "FAIL"
+            result["evidence"] = f"Reconstrucción incorrecta: {complete}; {partial}"
+    except Exception as e:
+        result["state"] = "ERROR"
+        result["evidence"] = f"Test error: {e}"
+    return result
+
+
+def test_dto16_producer_regression():
+    """DTO-16: clean_derived_data mantiene ambos indicadores iguales."""
+    result = {"id": "DTO-16", "state": "NOT_RUN", "evidence": ""}
+    try:
+        with TestContext("dto16_ok_") as ctx:
+            ctx.create_adapter()
+            insert_test_data(ctx.repo)
+            success = ctx.adapter.clean_derived_data()
+        with TestContext("dto16_err_") as ctx:
+            ctx.create_adapter()
+            insert_test_data(ctx.repo)
+            original = ctx.adapter._verify_backup_before_destructive
+            ctx.adapter._verify_backup_before_destructive = lambda: False
+            try:
+                failure = ctx.adapter.clean_derived_data()
+            finally:
+                ctx.adapter._verify_backup_before_destructive = original
+        ok_data = success.data or {}
+        err_data = failure.data or {}
+        ok = (success.success and not failure.success
+              and ok_data.get("backup_available") is False
+              and ok_data.get("restoration_possible") == ok_data.get("backup_available")
+              and err_data.get("backup_available") is False
+              and err_data.get("restoration_possible") == err_data.get("backup_available"))
+        if ok:
+            result["state"] = "PASS"
+            result["evidence"] = (
+                f"éxito={ok_data}; error={err_data}; Adapter sin modificaciones"
+            )
+        else:
+            result["state"] = "FAIL"
+            result["evidence"] = (
+                f"éxito={success.success}/{ok_data}; error={failure.success}/{err_data}"
+            )
+    except Exception as e:
+        result["state"] = "ERROR"
+        result["evidence"] = f"Test error: {e}"
+    return result
+
+
+# ============================================================================
 # REGRESIÓN BLOQUE 1
 # ============================================================================
 
@@ -1043,6 +1235,12 @@ def main():
         ("C22 — Cierre conexiones", test_c22_verify_connections_closed),
         ("C23 — Sin cambios PDF originales", test_c23_verify_no_pdf_changes),
         ("C24 — Esquema inalterado", test_c24_verify_schema_unchanged),
+        ("DTO-11 — Construcción predeterminada", test_dto11_default_construction),
+        ("DTO-12 — Independencia de listas", test_dto12_independent_lists),
+        ("DTO-13 — Construcción explícita", test_dto13_explicit_construction),
+        ("DTO-14 — Serialización predeterminada", test_dto14_default_serialization),
+        ("DTO-15 — Reconstrucción desde diccionario", test_dto15_from_dict),
+        ("DTO-16 — Regresión del productor", test_dto16_producer_regression),
     ]
     
     results = []
@@ -1079,7 +1277,8 @@ def main():
     
     # Verificación final
     critical_tests = ["C01", "C02", "C03", "C04", "C05", "C06", "C07", "C08", "C09", 
-                      "C10", "C11", "C12", "C13", "C14", "C15", "C16", "C21", "C22", "C23", "C24"]
+                      "C10", "C11", "C12", "C13", "C14", "C15", "C16", "C21", "C22", "C23", "C24",
+                      "DTO-11", "DTO-12", "DTO-13", "DTO-14", "DTO-15", "DTO-16"]
     critical_fail = any(r["state"] in ("FAIL", "ERROR", "NOT_RUN", "INCONCLUSIVE") 
                         for _, r in results if r["id"] in critical_tests)
     
