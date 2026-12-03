@@ -201,35 +201,39 @@ class DocumentEngineAdapter:
 
     def __init__(
 
-
-
+        
+        
         self,
-
-
-
+        
+        
+        
         db_path: Optional[Path] = None,
-
-
-
+        
+        
+        
         collection_root: Optional[Path] = None,
-
-
-
+        
+        
+        
         ai_provider: Optional[str] = None,
         create_if_missing: bool = False,
-
-
-
+        credential_service: Optional[object] = None,
+        
     ):
 
 
 
         self.repo = Repository(db_path=db_path, create_if_missing=create_if_missing)
 
-        # Inicializar SettingsService para gestión de configuración y proveedores
+        # Inicializar SettingsService para gestion de configuracion y proveedores
         self._settings_service = get_settings_service(self.repo)
+        self._credential_service = credential_service
+        
+        # Inyectar settings_service en el credential_service si está disponible
+        if self._credential_service is not None and hasattr(self._credential_service, 'set_settings_service'):
+            self._credential_service.set_settings_service(self._settings_service)
 
-        # Almacenar parámetro sin llamar a método que lo requiere aún
+        # Almacenar parametro sin llamar a metodo que lo requiere aun
 
         self._collection_root_param = collection_root
 
@@ -291,11 +295,14 @@ class DocumentEngineAdapter:
 
         return Path(env_root) if env_root else None
 
+    @property
+    def collection_root(self) -> Optional[Path]:
+        """Raiz de la coleccion detectada (parametro > meta BD > TCDA_*)."""
+        return self._detect_collection_root()
 
-
-
-
-
+    def get_settings_service(self):
+        """Obtener el SettingsService para uso externo (evita acceso directo a repo)."""
+        return self._settings_service
 
     def _get_tcda_collection_root(self) -> Optional[str]:
 
@@ -913,29 +920,12 @@ class DocumentEngineAdapter:
 
 
             result = run_query(
-
-
-
                 question=question,
-
-
-
                 provider_mode=self.provider_mode,
-
-
-
                 evidence_limit=limit,
-
-
-
                 evidence_items=limit * 2,
-
-
-
                 repo=self.repo,
-
-
-
+                api_authorized=self._is_api_authorized(),
             )
 
 
@@ -996,7 +986,7 @@ class DocumentEngineAdapter:
 
 
 
-                {"dto": dto.to_dict() if hasattr(dto, 'to_dict') else str(dto)},
+                dto.to_dict() if hasattr(dto, 'to_dict') else {},
 
 
 
@@ -1144,7 +1134,7 @@ class DocumentEngineAdapter:
 
 
 
-                {"documento": dto.to_dict() if hasattr(dto, 'to_dict') else str(dto)},
+                dto.to_dict() if hasattr(dto, 'to_dict') else {},
 
 
 
@@ -1587,29 +1577,12 @@ class DocumentEngineAdapter:
 
 
             result = run_query(
-
-
-
                 question=question,
-
-
-
                 provider_mode=mode,
-
-
-
                 evidence_limit=8,
-
-
-
                 evidence_items=12,
-
-
-
                 repo=self.repo,
-
-
-
+                api_authorized=self._is_api_authorized(),
             )
 
 
@@ -1662,34 +1635,14 @@ class DocumentEngineAdapter:
 
 
 
-            # Nota: modo "api" requiere confirmación explícita (política safe)
-
-
-
+            # A9 fail-closed: autorización ANTES de cualquier efecto externo
             if mode == "api" and not self._is_api_authorized():
-
-
-
                 return OperationResult.error_result(
-
-
-
-                    "Modo API requiere confirmación explícita (usar --yes o TCDA_AI_API_KEY).",
-
-
-
+                    "Modo API no autorizado: se requiere confirmación explícita.",
                     "ProviderConfirmationError",
-
-
-
                 )
 
-
-
-
-
-
-
+            # Ejecutar query con autorización explícita pasada a run_query
             return OperationResult.success_result(
 
 
@@ -1698,7 +1651,7 @@ class DocumentEngineAdapter:
 
 
 
-                {"dto": dto.to_dict() if hasattr(dto, 'to_dict') else str(dto)},
+                dto.to_dict() if hasattr(dto, 'to_dict') else {},
 
 
 
@@ -1719,22 +1672,23 @@ class DocumentEngineAdapter:
 
 
     def _is_api_authorized(self) -> bool:
-
-
-
-        """Verifica que la autorización API esté explícita."""
-
-
-
+        """Verifica que la autorización API sea explícita.
+        
+        La autorización es un estado separado de la disponibilidad de credenciales.
+        Requiere que el usuario haya dado consentimiento explícito vía UI o CLI.
+        """
         import os as _os
-
-
-
-        # API is authorized if --yes flag or TCDA_AI_API_KEY is set
-
-
-
-        return bool(_os.getenv("TCDA_AI_API_KEY"))
+        # 1. Variable de entorno TCDA_AI_API_KEY + flag --yes (solo CLI, ver cmd_ask)
+        #    En GUI, la autorización se gestiona vía SettingsService.
+        # 2. SettingsService: autorización explícita del usuario (A9)
+        if self._settings_service is not None:
+            try:
+                return self._settings_service.is_ai_provider_authorized()
+            except Exception:
+                pass
+        # 3. Fallback para CLI: variable de entorno + flag --yes se maneja en cmd_ask
+        #    Aquí solo comprobamos si hay key en entorno SIN flag --yes = NO autorizado
+        return False
 
 
 

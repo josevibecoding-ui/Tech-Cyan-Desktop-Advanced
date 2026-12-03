@@ -53,7 +53,7 @@ class FakeStatus:
 
 
 class FakeButton:
-    created = []
+    created: list = []
 
     def __init__(self, *args, **kwargs):
         self.kwargs = kwargs

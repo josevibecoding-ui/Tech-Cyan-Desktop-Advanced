@@ -1,10 +1,13 @@
-"""Ventana principal CustomTkinter para Tech Cyan Desktop Advanced."""
+"""Ventana principal CustomTkinter para Tech Cyan Desktop Advanced — Modern Dark / Tech Cyan."""
 
 import customtkinter as ctk
 from pathlib import Path
-from typing import Optional
+from typing import Optional, List, Dict, Any
 import threading
 import queue
+import logging
+import time
+import os
 
 # Añadir vendor al path para importar el adapter
 import sys
@@ -16,22 +19,246 @@ from documental.document_engine_adapter import DocumentEngineAdapter
 from documental.models import OperationResult
 
 
+# ─── Paleta Modern Dark / Tech Cyan ───
+COLORS = {
+    "bg_primary":       "#0D1117",
+    "bg_secondary":     "#161B22",
+    "bg_card":          "#1D2835",
+    "bg_card_hover":    "#24303D",
+    "border":           "#2B3948",
+    "border_focus":     "#00CFE8",
+    "cyan_primary":     "#00CFE8",
+    "cyan_secondary":   "#20AFC5",
+    "cyan_dim":         "#1A5C66",
+    "text_primary":     "#E8F0F7",
+    "text_secondary":   "#A5B3C2",
+    "text_muted":       "#6B7B8C",
+    "success":          "#36C98F",
+    "success_bg":       "#144D2E",
+    "warning":          "#E9B44C",
+    "warning_bg":       "#4D3A14",
+    "error":            "#E66B73",
+    "error_bg":         "#4D141A",
+    "destructive":      "#C0392B",
+    "destructive_hover": "#A93226",
+    "destructive_bg":   "#4D141A",
+}
+
+# Identificadores estables de los botones de mantenimiento (no depender del texto visual).
+_MAINT_BUTTON_ATTRS = {
+    "Validar Motor": "btn_validar_motor",
+    "Reindexar Colección": "btn_reindexar_coleccion",
+    "Limpiar Datos Derivados": "btn_clean",
+}
+_MAINT_BUTTON_NAMES = tuple(_MAINT_BUTTON_ATTRS.values())
+
+# ─── Tipografía (especificaciones, se crean en __init__) ───
+FONT_SPECS = {
+    "app_title":    ("Segoe UI", 22, "bold"),
+    "view_title":   ("Segoe UI", 18, "bold"),
+    "card_title":   ("Segoe UI", 14, "bold"),
+    "body":         ("Segoe UI", 13, "normal"),
+    "body_small":   ("Segoe UI", 11, "normal"),
+    "label":        ("Segoe UI", 12, "bold"),
+    "mono":         ("Consolas", 11, "normal"),
+    "status":       ("Segoe UI", 12, "normal"),
+    "button":       ("Segoe UI", 13, "bold"),
+    "button_small": ("Segoe UI", 11, "bold"),
+}
+
+
+class ModernCard(ctk.CTkFrame):
+    """Tarjeta moderna con hover y borde."""
+    def __init__(self, master, **kwargs):
+        super().__init__(
+            master,
+            fg_color=COLORS["bg_card"],
+            border_width=1,
+            border_color=COLORS["border"],
+            corner_radius=10,
+            **kwargs
+        )
+        self.bind("<Enter>", self._on_enter)
+        self.bind("<Leave>", self._on_leave)
+
+    def _on_enter(self, _):
+        self.configure(fg_color=COLORS["bg_card_hover"], border_color=COLORS["cyan_primary"])
+
+    def _on_leave(self, _):
+        self.configure(fg_color=COLORS["bg_card"], border_color=COLORS["border"])
+
+
+class ModernButton(ctk.CTkButton):
+    """Botón moderno con estados visuales consistentes."""
+    def __init__(self, master, variant="primary", font=None, **kwargs):
+        self.variant = variant
+        colors = self._get_colors(variant)
+        super().__init__(
+            master,
+            fg_color=colors["fg"],
+            hover_color=colors["hover"],
+            text_color=colors["text"],
+            border_width=colors.get("border_width", 0),
+            # customtkinter 6.x rechaza "transparent" en border_color.
+            border_color=colors.get("border_color", COLORS["bg_primary"]),
+            corner_radius=8,
+            font=font,
+            height=38,
+            **kwargs
+        )
+
+    def _get_colors(self, variant):
+        variants = {
+            "primary":      {"fg": COLORS["cyan_primary"],      "hover": COLORS["cyan_secondary"], "text": COLORS["bg_primary"]},
+            "secondary":    {"fg": COLORS["bg_card"],           "hover": COLORS["bg_card_hover"],   "text": COLORS["text_primary"], "border_width": 1, "border_color": COLORS["border"]},
+            "success":      {"fg": COLORS["success"],           "hover": "#2EB87A",                 "text": COLORS["bg_primary"]},
+            "warning":      {"fg": COLORS["warning"],           "hover": "#D4A03A",                 "text": COLORS["bg_primary"]},
+            "error":        {"fg": COLORS["error"],             "hover": "#D45A60",                 "text": COLORS["text_primary"]},
+            "destructive":  {"fg": COLORS["destructive"],       "hover": COLORS["destructive_hover"], "text": COLORS["text_primary"]},
+            "ghost":        {"fg": "transparent",               "hover": COLORS["bg_card"],         "text": COLORS["text_secondary"], "border_width": 1, "border_color": COLORS["border"]},
+        }
+        return variants.get(variant, variants["primary"])
+
+    def set_loading(self, loading: bool):
+        if loading:
+            self.configure(state="disabled", text="⏳ Procesando...")
+        else:
+            self.configure(state="normal")
+
+
+class SidebarButton(ctk.CTkButton):
+    """Botón de navegación lateral con estado activo."""
+    def __init__(self, master, text, command, is_active=False, font=None, **kwargs):
+        self.is_active = is_active
+        super().__init__(
+            master,
+            text=text,
+            command=command,
+            fg_color=COLORS["cyan_primary"] if is_active else "transparent",
+            hover_color=COLORS["cyan_dim"],
+            text_color=COLORS["text_primary"] if is_active else COLORS["text_secondary"],
+            text_color_disabled=COLORS["text_muted"],
+            anchor="w",
+            font=font,
+            height=44,
+            corner_radius=8,
+            border_width=0,
+            **kwargs
+        )
+
+    def set_active(self, active: bool):
+        self.is_active = active
+        self.configure(
+            fg_color=COLORS["cyan_primary"] if active else "transparent",
+            text_color=COLORS["text_primary"] if active else COLORS["text_secondary"],
+        )
+
+
+class StatusIndicator(ctk.CTkFrame):
+    """Indicador de estado con punto de color y texto."""
+    def __init__(self, master, text="", status="neutral", **kwargs):
+        super().__init__(master, fg_color="transparent", **kwargs)
+        self.dot = ctk.CTkLabel(self, text="●", font=ctk.CTkFont(size=10), text_color=self._get_color(status))
+        self.dot.pack(side="left", padx=(0, 6))
+        # StatusIndicator no comparte `self.FONTS` de MainWindow: usa la spec.
+        self.label = ctk.CTkLabel(
+            self, text=text,
+            font=ctk.CTkFont(family=FONT_SPECS["body_small"][0], size=FONT_SPECS["body_small"][1]),
+            text_color=COLORS["text_secondary"])
+        self.label.pack(side="left")
+
+    def _get_color(self, status):
+        return {
+            "success": COLORS["success"],
+            "warning": COLORS["warning"],
+            "error": COLORS["error"],
+            "processing": COLORS["cyan_primary"],
+            "neutral": COLORS["text_muted"],
+        }.get(status, COLORS["text_muted"])
+
+    def set_status(self, text: str, status: str):
+        self.label.configure(text=text)
+        self.dot.configure(text_color=self._get_color(status))
+
+
+class EmptyState(ctk.CTkFrame):
+    """Estado vacío con icono y mensaje."""
+    def __init__(self, master, icon="📄", title="", message="", action_text=None, action_cmd=None, **kwargs):
+        super().__init__(master, fg_color="transparent", **kwargs)
+        self.grid_columnconfigure(0, weight=1)
+
+        _font = lambda key: ctk.CTkFont(family=FONT_SPECS[key][0], size=FONT_SPECS[key][1])
+        ctk.CTkLabel(self, text=icon, font=ctk.CTkFont(size=48)).grid(row=0, column=0, pady=(20, 10))
+        ctk.CTkLabel(self, text=title, font=_font("view_title"), text_color=COLORS["text_primary"]).grid(row=1, column=0)
+        ctk.CTkLabel(self, text=message, font=_font("body"), text_color=COLORS["text_secondary"], wraplength=300).grid(row=2, column=0, pady=(5, 20))
+
+        if action_text and action_cmd:
+            ModernButton(self, text=action_text, command=action_cmd, variant="primary", width=180, font=_font("button")).grid(row=3, column=0)
+
+
 class MainWindow(ctk.CTk):
-    """Ventana principal de la aplicación Tech Cyan."""
+    """Ventana principal de la aplicación Tech Cyan — Modern Dark / Tech Cyan."""
+
+    # RA-01: techo del polling de cierre. El worker es daemon y no se cancela;
+    # al vencer el plazo se deja de sondear sin cerrar recursos que aún usa.
+    _SHUTDOWN_TIMEOUT_S = 15.0
+
+    # Defaults a nivel de clase para tests sin __init__
+    _operation_token: int = 0
+    _current_operation_token: int = 0
+    _cleanup_auth_token: Optional[object] = None
+    _last_completed_token: Optional[int] = None
+    _outcome_communicated: bool = False
+    _shutdown_deadline: Optional[float] = None
+    _shutdown_timed_out: bool = False
 
     def __init__(self):
         super().__init__()
         self.title("Tech Cyan Desktop Advanced")
-        self.geometry("1000x700")
-        self.minsize(800, 600)
+        self.geometry("1200x800")
+        self.minsize(1000, 700)
+
+        # Configurar tema base
+        ctk.set_appearance_mode("dark")
+        self.configure(fg_color=COLORS["bg_primary"])
 
         # Adapter del motor documental
         self.adapter: Optional[DocumentEngineAdapter] = None
         self._init_adapter()
 
+        # Tipografías (creadas aquí porque necesitan root window)
+        self.FONTS = {k: ctk.CTkFont(family=f, size=s, weight=w) for k, (f, s, w) in FONT_SPECS.items()}
+
         # Cola para comunicación thread-safe
         self._job_queue: queue.Queue = queue.Queue()
         self._job_results: dict = {}
+
+        # Estado de mantenimiento y cierre
+        self._maintenance_running: bool = False
+        self._cleanup_confirmation_open: bool = False
+        self._closing: bool = False
+        self._shutdown_pending: bool = False
+        self._shutdown_started: bool = False
+        self._shutdown_retry_pending: bool = False
+        self._shutdown_completed: bool = False
+        self._shutdown_deadline: Optional[float] = None
+        self._shutdown_timed_out: bool = False
+        self._adapter_close_failed: bool = False
+        self._adapter_close_error: Optional[Exception] = None
+        self._shutdown_retry_error: Optional[Exception] = None
+        self._worker_finished_event = threading.Event()
+        self._shutdown_cancel_event = threading.Event()  # Para cancelación cooperativa (Grupo 5)
+        self._maintenance_thread: Optional[threading.Thread] = None
+        self._operation_token: int = 0
+        self._current_operation_token: int = 0
+        self._cleanup_auth_token: Optional[object] = None
+        self._last_completed_token: Optional[int] = None
+        self._outcome_communicated: bool = False
+
+        # Referencias a vistas y botones de navegación
+        self._nav_buttons: Dict[str, SidebarButton] = {}
+        self._view_frames: Dict[str, ctk.CTkFrame] = {}
+        self.current_view = "inicio"
 
         # Configurar UI
         self._setup_ui()
@@ -40,350 +267,687 @@ class MainWindow(ctk.CTk):
         # Procesar cola de jobs periódicamente
         self.after(100, self._process_job_queue)
 
+    # ─── Inicialización ───
     def _init_adapter(self):
-        """Inicializar DocumentEngineAdapter."""
         try:
+            # SettingsService para configuración (A3, A4) - obtener vía adapter
+            # Primero crear adapter sin credential_service
             self.adapter = DocumentEngineAdapter()
+            self.settings_service = self.adapter.get_settings_service()
+            # CredentialService para Windows Credential Manager (A8) - inyectar settings_service
+            from tech_cyan.settings_service import CredentialService
+            self.credential_service = CredentialService(settings_service=self.settings_service)
+            # Pasar CredentialService al adapter para autorización API (A8)
+            self.adapter._credential_service = self.credential_service
         except Exception as e:
             self._show_error(f"Error inicializando adapter: {e}")
 
     def _setup_ui(self):
-        """Configurar interfaz de usuario."""
-        # Grid principal
+        # Grid principal: sidebar fija + contenido expansible
         self.grid_columnconfigure(1, weight=1)
-        self.grid_rowconfigure(1, weight=1)
+        self.grid_rowconfigure(0, weight=1)
 
-        # Barra lateral izquierda - Navegación
-        self.sidebar = ctk.CTkFrame(self, width=200, corner_radius=0)
-        self.sidebar.grid(row=0, column=0, rowspan=3, sticky="nsew")
-        self.sidebar.grid_rowconfigure(4, weight=1)
+        # ─── Sidebar ───
+        self.sidebar = ctk.CTkFrame(self, width=240, corner_radius=0, fg_color=COLORS["bg_secondary"])
+        self.sidebar.grid(row=0, column=0, sticky="nsew")
+        self.sidebar.grid_propagate(False)
+        self.sidebar.grid_rowconfigure(8, weight=1)
 
-        # Logo/Título
-        self.logo_label = ctk.CTkLabel(
-            self.sidebar, text="Tech Cyan", font=ctk.CTkFont(size=20, weight="bold")
-        )
-        self.logo_label.grid(row=0, column=0, padx=20, pady=(20, 10))
+        # Logo / Título
+        logo_frame = ctk.CTkFrame(self.sidebar, fg_color="transparent")
+        logo_frame.grid(row=0, column=0, padx=20, pady=(24, 16), sticky="ew")
+        logo_frame.grid_columnconfigure(0, weight=1)
+
+        ctk.CTkLabel(logo_frame, text="Tech Cyan", font=self.FONTS["app_title"], text_color=COLORS["cyan_primary"]).grid(row=0, column=0, sticky="w")
+        ctk.CTkLabel(logo_frame, text="Desktop Advanced", font=self.FONTS["body_small"], text_color=COLORS["text_muted"]).grid(row=1, column=0, sticky="w")
+
+        # Separador
+        ctk.CTkFrame(self.sidebar, height=1, fg_color=COLORS["border"]).grid(row=1, column=0, padx=16, sticky="ew")
 
         # Botones de navegación
-        self.btn_documents = ctk.CTkButton(
-            self.sidebar, text="Documentos", command=self._show_documents
-        )
-        self.btn_documents.grid(row=1, column=0, padx=20, pady=10, sticky="ew")
+        nav_items = [
+            ("inicio", "🏠  Inicio", self._show_inicio),
+            ("documentos", "📁  Documentos", self._show_documentos),
+            ("busqueda", "🔍  Búsqueda", self._show_busqueda),
+            ("preguntar", "💬  Preguntar", self._show_preguntar),
+            ("procesamiento", "⚙️  Procesamiento", self._show_procesamiento),
+            ("mantenimiento", "🛠️  Mantenimiento", self._show_mantenimiento),
+            ("configuracion", "⚙️  Configuración", self._show_configuracion),
+        ]
 
-        self.btn_search = ctk.CTkButton(
-            self.sidebar, text="Buscar", command=self._show_search
-        )
-        self.btn_search.grid(row=2, column=0, padx=20, pady=10, sticky="ew")
+        for i, (key, text, cmd) in enumerate(nav_items):
+            btn = SidebarButton(self.sidebar, text=text, command=cmd, is_active=(key == "inicio"))
+            btn.grid(row=i+2, column=0, padx=16, pady=4, sticky="ew")
+            self._nav_buttons[key] = btn
 
-        self.btn_jobs = ctk.CTkButton(
-            self.sidebar, text="Jobs", command=self._show_jobs
-        )
-        self.btn_jobs.grid(row=3, column=0, padx=20, pady=10, sticky="ew")
+        # Version / status bar en sidebar
+        self.sidebar_status = StatusIndicator(self.sidebar, "Motor: Inicializando...", "neutral")
+        self.sidebar_status.grid(row=10, column=0, padx=16, pady=(0, 20), sticky="ew")
 
-        self.btn_ask = ctk.CTkButton(
-            self.sidebar, text="Preguntar", command=self._show_ask
-        )
-        self.btn_ask.grid(row=4, column=0, padx=20, pady=10, sticky="ew")
-
-        self.btn_maintenance = ctk.CTkButton(
-            self.sidebar, text="Mantenimiento", command=self._show_maintenance
-        )
-        self.btn_maintenance.grid(row=5, column=0, padx=20, pady=10, sticky="ew")
-
-        # Área de contenido principal
-        self.content_frame = ctk.CTkFrame(self, corner_radius=0)
-        self.content_frame.grid(row=0, column=1, rowspan=3, sticky="nsew", padx=20, pady=20)
+        # ─── Área de contenido principal ───
+        self.content_frame = ctk.CTkFrame(self, corner_radius=0, fg_color=COLORS["bg_primary"])
+        self.content_frame.grid(row=0, column=1, sticky="nsew", padx=24, pady=24)
         self.content_frame.grid_columnconfigure(0, weight=1)
-        self.content_frame.grid_rowconfigure(1, weight=1)
+        self.content_frame.grid_rowconfigure(0, weight=1)
 
-        # Barra de herramientas superior
-        self.toolbar = ctk.CTkFrame(self.content_frame, height=50)
-        self.toolbar.grid(row=0, column=0, sticky="ew", padx=10, pady=(10, 5))
-        self.toolbar.grid_columnconfigure(1, weight=1)
+        # Crear todas las vistas
+        self._create_vista_inicio()
+        self._create_vista_documentos()
+        self._create_vista_busqueda()
+        self._create_vista_preguntar()
+        self._create_vista_procesamiento()
+        self._create_vista_mantenimiento()
+        self._create_vista_configuracion()
 
-        self.btn_refresh = ctk.CTkButton(
-            self.toolbar, text="Actualizar", width=100, command=self._refresh_documents
+        # Mostrar vista inicial
+        self._switch_view("inicio")
+
+    def _create_vista_inicio(self):
+        frame = ctk.CTkScrollableFrame(self.content_frame, fg_color="transparent")
+        frame.grid_columnconfigure(0, weight=1)
+        self._view_frames["inicio"] = frame
+
+        # Header
+        header = ctk.CTkFrame(frame, fg_color="transparent")
+        header.grid(row=0, column=0, sticky="ew", pady=(0, 24))
+        header.grid_columnconfigure(1, weight=1)
+        ctk.CTkLabel(header, text="Panel de Control", font=self.FONTS["view_title"], text_color=COLORS["text_primary"]).grid(row=0, column=0, sticky="w")
+        self.inicio_engine_status = StatusIndicator(header, "Consultando...", "processing")
+        self.inicio_engine_status.grid(row=0, column=1, sticky="e")
+
+        # Grid de tarjetas de estado
+        cards_grid = ctk.CTkFrame(frame, fg_color="transparent")
+        cards_grid.grid(row=1, column=0, sticky="ew", pady=(0, 24))
+        cards_grid.grid_columnconfigure((0, 1, 2, 3), weight=1)
+
+        self.stat_cards = {}
+        stats = [
+            ("docs", "📄", "Documentos", "0"),
+            ("pages", "📃", "Páginas", "0"),
+            ("indexed", "🔍", "Indexadas", "0"),
+            ("ocr_pending", "🔤", "OCR Pendiente", "0"),
+        ]
+        for i, (key, icon, label, value) in enumerate(stats):
+            card = self._create_stat_card(cards_grid, icon, label, value)
+            card.grid(row=0, column=i, padx=8, sticky="ew")
+            self.stat_cards[key] = card
+
+        # Acciones rápidas
+        actions_frame = ctk.CTkFrame(frame, fg_color="transparent")
+        actions_frame.grid(row=2, column=0, sticky="ew", pady=(0, 24))
+        actions_frame.grid_columnconfigure((0, 1, 2, 3), weight=1)
+
+        quick_actions = [
+            ("Escanear colección", "primary", self._on_scan_collection),
+            ("Actualizar colección", "secondary", self._on_update_collection),
+            ("Buscar documentos", "secondary", lambda: self._switch_view("busqueda")),
+            ("Preguntar al motor", "secondary", lambda: self._switch_view("preguntar")),
+        ]
+        for i, (text, variant, cmd) in enumerate(quick_actions):
+            ModernButton(actions_frame, text=text, variant=variant, command=cmd).grid(row=0, column=i, padx=8, sticky="ew")
+
+        # Últimas operaciones
+        ops_frame = ModernCard(frame)
+        ops_frame.grid(row=3, column=0, sticky="ew", pady=(0, 16))
+        ops_frame.grid_columnconfigure(0, weight=1)
+        ctk.CTkLabel(ops_frame, text="Últimas Operaciones", font=self.FONTS["card_title"], text_color=COLORS["text_primary"]).grid(row=0, column=0, padx=20, pady=(16, 8), sticky="w")
+        self.inicio_ops_list = ctk.CTkTextbox(ops_frame, height=160, font=self.FONTS["mono"], fg_color=COLORS["bg_secondary"], text_color=COLORS["text_primary"], border_width=0)
+        self.inicio_ops_list.grid(row=1, column=0, padx=20, pady=(0, 16), sticky="ew")
+        self.inicio_ops_list.configure(state="disabled")
+
+    def _create_stat_card(self, parent, icon, label, value):
+        card = ModernCard(parent)
+        card.grid_columnconfigure(0, weight=1)
+        ctk.CTkLabel(card, text=icon, font=ctk.CTkFont(size=28)).grid(row=0, column=0, pady=(16, 4))
+        value_label = ctk.CTkLabel(card, text=value, font=ctk.CTkFont(size=28, weight="bold"), text_color=COLORS["cyan_primary"])
+        value_label.grid(row=1, column=0)
+        ctk.CTkLabel(card, text=label, font=self.FONTS["body_small"], text_color=COLORS["text_secondary"]).grid(row=2, column=0, pady=(0, 16))
+        card.value_label = value_label
+        return card
+
+    def _create_vista_documentos(self):
+        frame = ctk.CTkFrame(self.content_frame, fg_color="transparent")
+        frame.grid_columnconfigure(0, weight=1)
+        frame.grid_rowconfigure(1, weight=1)
+        self._view_frames["documentos"] = frame
+
+        # Toolbar
+        toolbar = ctk.CTkFrame(frame, fg_color="transparent")
+        toolbar.grid(row=0, column=0, sticky="ew", pady=(0, 16))
+        toolbar.grid_columnconfigure(1, weight=1)
+
+        ctk.CTkLabel(toolbar, text="Documentos", font=self.FONTS["view_title"], text_color=COLORS["text_primary"]).grid(row=0, column=0, sticky="w")
+
+        actions = ctk.CTkFrame(toolbar, fg_color="transparent")
+        actions.grid(row=0, column=1, sticky="e")
+        ModernButton(actions, text="🔄 Actualizar", variant="primary", command=self._refresh_documents, width=140).pack(side="left", padx=4)
+        ModernButton(actions, text="🔍 Escanear", variant="secondary", command=self._on_scan_collection, width=140).pack(side="left", padx=4)
+
+        # Lista de documentos
+        self.docs_list_frame = ctk.CTkScrollableFrame(frame, fg_color=COLORS["bg_secondary"], border_width=1, border_color=COLORS["border"], corner_radius=10)
+        self.docs_list_frame.grid(row=1, column=0, sticky="nsew")
+        self.docs_list_frame.grid_columnconfigure(0, weight=1)
+
+        self.docs_empty = EmptyState(
+            self.docs_list_frame,
+            icon="📁",
+            title="Sin documentos",
+            message="La colección está vacía o no se ha configurado.\nUsa 'Escanear' para detectar PDFs.",
+            action_text="Escanear colección",
+            action_cmd=self._on_scan_collection
         )
-        self.btn_refresh.grid(row=0, column=0, padx=5, pady=5)
+        self.docs_empty.grid(row=0, column=0, sticky="nsew", padx=40, pady=60)
+        self.docs_empty.grid_remove()
+
+    def _create_vista_busqueda(self):
+        frame = ctk.CTkFrame(self.content_frame, fg_color="transparent")
+        frame.grid_columnconfigure(0, weight=1)
+        frame.grid_rowconfigure(1, weight=1)
+        self._view_frames["busqueda"] = frame
+
+        # Toolbar de búsqueda
+        toolbar = ctk.CTkFrame(frame, fg_color="transparent")
+        toolbar.grid(row=0, column=0, sticky="ew", pady=(0, 16))
+        toolbar.grid_columnconfigure(0, weight=1)
+
+        search_frame = ctk.CTkFrame(toolbar, fg_color="transparent")
+        search_frame.grid(row=0, column=0, sticky="ew")
+        search_frame.grid_columnconfigure(0, weight=1)
 
         self.search_entry = ctk.CTkEntry(
-            self.toolbar, placeholder_text="Buscar documentos..."
+            search_frame,
+            placeholder_text="Buscar en documentos...",
+            font=self.FONTS["body"],
+            height=44,
+            fg_color=COLORS["bg_card"],
+            border_color=COLORS["border"],
+            text_color=COLORS["text_primary"],
+            placeholder_text_color=COLORS["text_muted"]
         )
-        self.search_entry.grid(row=0, column=1, padx=5, pady=5, sticky="ew")
+        self.search_entry.grid(row=0, column=0, sticky="ew", padx=(0, 12))
         self.search_entry.bind("<Return>", lambda e: self._on_search())
 
-        self.btn_search_action = ctk.CTkButton(
-            self.toolbar, text="Buscar", width=80, command=self._on_search
+        ModernButton(search_frame, text="Buscar", variant="primary", command=self._on_search, width=120).grid(row=0, column=1)
+        ModernButton(search_frame, text="Limpiar", variant="ghost", command=self._clear_search, width=100).grid(row=0, column=2, padx=(8, 0))
+
+        # Resultados
+        self.search_results_frame = ctk.CTkScrollableFrame(frame, fg_color=COLORS["bg_secondary"], border_width=1, border_color=COLORS["border"], corner_radius=10)
+        self.search_results_frame.grid(row=1, column=0, sticky="nsew")
+        self.search_results_frame.grid_columnconfigure(0, weight=1)
+
+        self.search_empty = EmptyState(
+            self.search_results_frame,
+            icon="🔍",
+            title="Sin resultados",
+            message="Ingresa un término de búsqueda para encontrar documentos."
         )
-        self.btn_search_action.grid(row=0, column=2, padx=5, pady=5)
+        self.search_empty.grid(row=0, column=0, sticky="nsew", padx=40, pady=60)
 
-        # Vista de Preguntar (inicialmente oculta)
-        self.ask_frame = ctk.CTkFrame(self.content_frame)
-        self.ask_frame.grid_columnconfigure(0, weight=1)
-        self.ask_frame.grid_rowconfigure(2, weight=1)
+    def _create_vista_preguntar(self):
+        frame = ctk.CTkFrame(self.content_frame, fg_color="transparent")
+        frame.grid_columnconfigure(0, weight=1)
+        frame.grid_rowconfigure(2, weight=1)
+        self._view_frames["preguntar"] = frame
 
-        self.ask_label = ctk.CTkLabel(
-            self.ask_frame, text="Haz una pregunta sobre tus documentos",
-            font=ctk.CTkFont(size=14, weight="bold")
+        # Header
+        header = ctk.CTkFrame(frame, fg_color="transparent")
+        header.grid(row=0, column=0, sticky="ew", pady=(0, 16))
+        ctk.CTkLabel(header, text="Preguntar a tus Documentos", font=self.FONTS["view_title"], text_color=COLORS["text_primary"]).pack(side="left")
+
+        # Input
+        input_frame = ModernCard(frame)
+        input_frame.grid(row=1, column=0, sticky="ew", pady=(0, 16))
+        input_frame.grid_columnconfigure(0, weight=1)
+
+        ctk.CTkLabel(input_frame, text="Formula tu pregunta", font=self.FONTS["card_title"], text_color=COLORS["text_primary"]).grid(row=0, column=0, padx=20, pady=(16, 8), sticky="w")
+
+        self.ask_entry = ctk.CTkTextbox(input_frame, height=100, font=self.FONTS["body"], fg_color=COLORS["bg_secondary"], text_color=COLORS["text_primary"], border_width=1, border_color=COLORS["border"])
+        self.ask_entry.grid(row=1, column=0, padx=20, pady=(0, 12), sticky="ew")
+
+        btn_frame = ctk.CTkFrame(input_frame, fg_color="transparent")
+        btn_frame.grid(row=2, column=0, padx=20, pady=(0, 16), sticky="e")
+        self.btn_ask_submit = ModernButton(btn_frame, text="💬 Preguntar", variant="primary", command=self._on_ask, width=160)
+        self.btn_ask_submit.pack(side="left", padx=8)
+        ModernButton(btn_frame, text="Limpiar", variant="ghost", command=self._clear_ask, width=100).pack(side="left")
+
+        # Provider selector
+        provider_frame = ctk.CTkFrame(input_frame, fg_color="transparent")
+        provider_frame.grid(row=3, column=0, padx=20, pady=(0, 16), sticky="w")
+        ctk.CTkLabel(provider_frame, text="Proveedor:", font=self.FONTS["label"], text_color=COLORS["text_secondary"]).pack(side="left", padx=(0, 8))
+        self.provider_var = ctk.StringVar(value="mock")
+        self.provider_combo = ctk.CTkComboBox(
+            provider_frame,
+            values=["mock", "api"],
+            variable=self.provider_var,
+            width=120,
+            height=32,
+            font=self.FONTS["body_small"],
+            fg_color=COLORS["bg_card"],
+            border_color=COLORS["border"],
+            button_color=COLORS["cyan_primary"],
+            button_hover_color=COLORS["cyan_secondary"],
+            dropdown_fg_color=COLORS["bg_card"],
+            dropdown_hover_color=COLORS["bg_card_hover"],
+            text_color=COLORS["text_primary"]
         )
-        self.ask_label.grid(row=0, column=0, padx=20, pady=(20, 10), sticky="w")
+        self.provider_combo.pack(side="left")
 
-        self.ask_entry = ctk.CTkTextbox(self.ask_frame, height=80)
-        self.ask_entry.grid(row=1, column=0, padx=20, pady=5, sticky="ew")
+        # Resultado
+        result_card = ModernCard(frame)
+        result_card.grid(row=2, column=0, sticky="nsew")
+        result_card.grid_columnconfigure(0, weight=1)
+        result_card.grid_rowconfigure(1, weight=1)
 
-        self.btn_ask_submit = ctk.CTkButton(
-            self.ask_frame, text="Preguntar", width=120, command=self._on_ask
-        )
-        self.btn_ask_submit.grid(row=1, column=1, padx=20, pady=5, sticky="e")
-
-        self.ask_result = ctk.CTkTextbox(self.ask_frame, wrap="word")
-        self.ask_result.grid(row=2, column=0, columnspan=2, padx=20, pady=(5, 20), sticky="nsew")
+        ctk.CTkLabel(result_card, text="Respuesta", font=self.FONTS["card_title"], text_color=COLORS["text_primary"]).grid(row=0, column=0, padx=20, pady=(16, 8), sticky="w")
+        self.ask_result = ctk.CTkTextbox(result_card, font=self.FONTS["body"], fg_color=COLORS["bg_secondary"], text_color=COLORS["text_primary"], border_width=0, wrap="word")
+        self.ask_result.grid(row=1, column=0, padx=20, pady=(0, 16), sticky="nsew")
         self.ask_result.configure(state="disabled")
 
-        # Vista de Mantenimiento (inicialmente oculta)
-        self.maintenance_frame = ctk.CTkFrame(self.content_frame)
-        self.maintenance_frame.grid_columnconfigure(0, weight=1)
+    def _create_vista_procesamiento(self):
+        frame = ctk.CTkScrollableFrame(self.content_frame, fg_color="transparent")
+        frame.grid_columnconfigure(0, weight=1)
+        self._view_frames["procesamiento"] = frame
 
-        self.maintenance_label = ctk.CTkLabel(
-            self.maintenance_frame, text="Operaciones de Mantenimiento",
-            font=ctk.CTkFont(size=14, weight="bold")
-        )
-        self.maintenance_label.grid(row=0, column=0, padx=20, pady=(20, 10), sticky="w")
+        header = ctk.CTkFrame(frame, fg_color="transparent")
+        header.grid(row=0, column=0, sticky="ew", pady=(0, 24))
+        ctk.CTkLabel(header, text="Procesamiento de Colección", font=self.FONTS["view_title"], text_color=COLORS["text_primary"]).pack(side="left")
 
-        # Botones de mantenimiento
-        self.btn_validate = ctk.CTkButton(
-            self.maintenance_frame, text="Validar Motor", width=180,
-            command=lambda: self._run_maintenance("validate_engine")
-        )
-        self.btn_validate.grid(row=1, column=0, padx=20, pady=10, sticky="ew")
+        # Grid de acciones de procesamiento
+        actions = [
+            ("Escanear Colección", "Detecta PDFs nuevos en la carpeta configurada", "📁", "primary", self._on_scan_collection),
+            ("Actualizar Colección", "Procesa documentos nuevos y modificados con extracción y OCR", "🔄", "primary", self._on_update_collection),
+            ("Procesar OCR Pendiente", "Aplica OCR solo a páginas sin texto digital útil", "🔤", "secondary", self._on_process_ocr),
+            ("Reconstruir Índice", "Rebuild completo del índice de búsqueda FTS5", "🔍", "secondary", self._on_rebuild_index),
+        ]
 
-        self.btn_reindex = ctk.CTkButton(
-            self.maintenance_frame, text="Reindexar Colección", width=180,
-            command=lambda: self._run_maintenance("reindex_collection")
-        )
-        self.btn_reindex.grid(row=2, column=0, padx=20, pady=10, sticky="ew")
+        for i, (title, desc, icon, variant, cmd) in enumerate(actions):
+            row, col = divmod(i, 2)
+            card = self._create_action_card(frame, icon, title, desc, variant, cmd)
+            card.grid(row=row+1, column=col, padx=8, pady=8, sticky="nsew")
+        frame.grid_columnconfigure((0, 1), weight=1)
 
-        self.btn_clean = ctk.CTkButton(
-            self.maintenance_frame, text="Limpiar Datos Derivados", width=180,
-            command=lambda: self._run_maintenance("clean_derived_data"),
-            fg_color="#C0392B", hover_color="#A93226",
-            state="disabled"  # No implementado (auditoría 26/11/2026, Must Fix #2)
-        )
-        self.btn_clean.grid(row=3, column=0, padx=20, pady=10, sticky="ew")
+        # Progress area
+        self.proc_progress_card = ModernCard(frame)
+        self.proc_progress_card.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(16, 0))
+        self.proc_progress_card.grid_columnconfigure(0, weight=1)
+        ctk.CTkLabel(self.proc_progress_card, text="Progreso", font=self.FONTS["card_title"], text_color=COLORS["text_primary"]).grid(row=0, column=0, padx=20, pady=(16, 8), sticky="w")
+        self.proc_progress_bar = ctk.CTkProgressBar(self.proc_progress_card, height=8, progress_color=COLORS["cyan_primary"])
+        self.proc_progress_bar.grid(row=1, column=0, padx=20, pady=(0, 8), sticky="ew")
+        self.proc_progress_bar.set(0)
+        self.proc_status = ctk.CTkLabel(self.proc_progress_card, text="Listo", font=self.FONTS["body_small"], text_color=COLORS["text_secondary"])
+        self.proc_status.grid(row=2, column=0, padx=20, pady=(0, 16), sticky="w")
+        self.proc_progress_card.grid_remove()
 
-        # Área de resultado
-        self.maintenance_result = ctk.CTkTextbox(self.maintenance_frame, wrap="word", height=200)
-        self.maintenance_result.grid(row=4, column=0, padx=20, pady=(5, 20), sticky="nsew")
+    def _create_action_card(self, parent, icon, title, desc, variant, cmd):
+        card = ModernCard(parent)
+        card.grid_columnconfigure(0, weight=1)
+        card.grid_rowconfigure(2, weight=1)
+
+        ctk.CTkLabel(card, text=icon, font=ctk.CTkFont(size=32)).grid(row=0, column=0, padx=24, pady=(20, 8))
+        ctk.CTkLabel(card, text=title, font=self.FONTS["card_title"], text_color=COLORS["text_primary"]).grid(row=1, column=0, padx=24, sticky="w")
+        ctk.CTkLabel(card, text=desc, font=self.FONTS["body_small"], text_color=COLORS["text_secondary"], wraplength=240, justify="left").grid(row=2, column=0, padx=24, pady=(4, 16), sticky="nw")
+
+        btn = ModernButton(card, text=f"Ejecutar {title}", variant=variant, command=cmd)
+        btn.grid(row=3, column=0, padx=24, pady=(0, 20), sticky="ew")
+        return card
+
+    def _create_vista_mantenimiento(self):
+        frame = ctk.CTkScrollableFrame(self.content_frame, fg_color="transparent")
+        frame.grid_columnconfigure(0, weight=1)
+        self._view_frames["mantenimiento"] = frame
+
+        header = ctk.CTkFrame(frame, fg_color="transparent")
+        header.grid(row=0, column=0, sticky="ew", pady=(0, 24))
+        ctk.CTkLabel(header, text="Mantenimiento del Motor", font=self.FONTS["view_title"], text_color=COLORS["text_primary"]).pack(side="left")
+        self.maint_engine_status = StatusIndicator(header, "Consultando...", "processing")
+        self.maint_engine_status.pack(side="right")
+
+        # Tarjetas de operaciones de mantenimiento
+        maint_actions = [
+            ("Validar Motor", "Verifica integridad SQLite, claves foráneas, coherencia FTS5 y calidad de páginas", "✅", "secondary", self._on_validate_engine),
+            ("Reindexar Colección", "Reconstruye índice FTS5 + reprocesa OCR pendiente + valida resultado final", "🔄", "secondary", self._on_reindex_collection),
+            ("Limpiar Datos Derivados", "ELIMINA textos extraídos, metadatos OCR, índice FTS5 y artefactos derivados. PDFs originales SE CONSERVAN.", "🗑️", "destructive", self._on_cleanup_requested),
+        ]
+
+        for i, (title, desc, icon, variant, cmd) in enumerate(maint_actions):
+            card = self._create_maint_card(frame, icon, title, desc, variant, cmd)
+            card.grid(row=i+1, column=0, sticky="ew", pady=8)
+
+        # Área de resultados
+        result_card = ModernCard(frame)
+        result_card.grid(row=4, column=0, sticky="nsew", pady=(16, 0))
+        result_card.grid_columnconfigure(0, weight=1)
+        result_card.grid_rowconfigure(1, weight=1)
+
+        result_header = ctk.CTkFrame(result_card, fg_color="transparent")
+        result_header.grid(row=0, column=0, padx=20, pady=(16, 8), sticky="ew")
+        result_header.grid_columnconfigure(1, weight=1)
+        ctk.CTkLabel(result_header, text="Resultado de la Operación", font=self.FONTS["card_title"], text_color=COLORS["text_primary"]).grid(row=0, column=0, sticky="w")
+        self.maint_progress = ctk.CTkProgressBar(result_header, width=200, height=6, progress_color=COLORS["cyan_primary"])
+        self.maint_progress.grid(row=0, column=1, sticky="e")
+        self.maint_progress.set(0)
+
+        self.maintenance_result = ctk.CTkTextbox(result_card, font=self.FONTS["mono"], fg_color=COLORS["bg_secondary"], text_color=COLORS["text_primary"], border_width=0, wrap="word")
+        self.maintenance_result.grid(row=1, column=0, padx=20, pady=(0, 16), sticky="nsew")
         self.maintenance_result.configure(state="disabled")
-        self.maintenance_frame.grid_rowconfigure(4, weight=1)
 
-        # Área de lista de documentos (scrollable)
-        self.doc_list_frame = ctk.CTkScrollableFrame(self.content_frame)
-        self.doc_list_frame.grid(row=1, column=0, sticky="nsew", padx=10, pady=(5, 10))
-        self.doc_list_frame.grid_columnconfigure(0, weight=1)
+    def _create_maint_card(self, parent, icon, title, desc, variant, cmd):
+        card = ModernCard(parent)
+        card.grid_columnconfigure(1, weight=1)
 
-        # Barra de estado inferior
-        self.status_bar = ctk.CTkFrame(self, height=30, corner_radius=0)
-        self.status_bar.grid(row=2, column=1, sticky="ew", padx=20, pady=(0, 20))
-        self.status_bar.grid_columnconfigure(0, weight=1)
+        ctk.CTkLabel(card, text=icon, font=ctk.CTkFont(size=28)).grid(row=0, column=0, rowspan=2, padx=(20, 12), pady=16)
 
-        self.status_label = ctk.CTkLabel(
-            self.status_bar, text="Listo", anchor="w"
-        )
-        self.status_label.grid(row=0, column=0, padx=10, sticky="w")
+        ctk.CTkLabel(card, text=title, font=self.FONTS["card_title"], text_color=COLORS["text_primary"]).grid(row=0, column=1, padx=(0, 20), pady=(16, 0), sticky="w")
+        ctk.CTkLabel(card, text=desc, font=self.FONTS["body_small"], text_color=COLORS["text_secondary"], wraplength=400, justify="left").grid(row=1, column=1, padx=(0, 20), pady=(0, 16), sticky="w")
 
-        self.progress_bar = ctk.CTkProgressBar(self.status_bar, width=200)
-        self.progress_bar.grid(row=0, column=1, padx=10, sticky="e")
-        self.progress_bar.set(0)
+        btn = ModernButton(card, text=title, variant=variant, command=cmd, width=180)
+        btn.grid(row=0, column=2, rowspan=2, padx=(0, 20), pady=16, sticky="e")
+        setattr(self, _MAINT_BUTTON_ATTRS[title], btn)
+        return card
 
-        # Vista actual
-        self.current_view = "documents"
+    def _create_vista_configuracion(self):
+        frame = ctk.CTkScrollableFrame(self.content_frame, fg_color="transparent")
+        frame.grid_columnconfigure(0, weight=1)
+        self._view_frames["configuracion"] = frame
 
+        header = ctk.CTkFrame(frame, fg_color="transparent")
+        header.grid(row=0, column=0, sticky="ew", pady=(0, 24))
+        ctk.CTkLabel(header, text="Configuración", font=self.FONTS["view_title"], text_color=COLORS["text_primary"]).pack(side="left")
+
+        # Sección: Colección
+        coll_card = ModernCard(frame)
+        coll_card.grid(row=1, column=0, sticky="ew", pady=8)
+        coll_card.grid_columnconfigure(1, weight=1)
+        ctk.CTkLabel(coll_card, text="📁", font=ctk.CTkFont(size=28)).grid(row=0, column=0, rowspan=3, padx=20, pady=16)
+        ctk.CTkLabel(coll_card, text="Colección Documental", font=self.FONTS["card_title"], text_color=COLORS["text_primary"]).grid(row=0, column=1, padx=(0, 20), pady=(16, 4), sticky="w")
+        self.config_collection_path = ctk.CTkLabel(coll_card, text="No configurada", font=self.FONTS["body"], text_color=COLORS["text_secondary"])
+        self.config_collection_path.grid(row=1, column=1, padx=(0, 20), sticky="w")
+        ModernButton(coll_card, text="Seleccionar carpeta", variant="secondary", command=self._on_select_collection, width=160).grid(row=2, column=1, padx=(0, 20), pady=(0, 16), sticky="w")
+
+        # Sección: Proveedor IA
+        ai_card = ModernCard(frame)
+        ai_card.grid(row=2, column=0, sticky="ew", pady=8)
+        ai_card.grid_columnconfigure(1, weight=1)
+        ctk.CTkLabel(ai_card, text="🤖", font=ctk.CTkFont(size=28)).grid(row=0, column=0, rowspan=3, padx=20, pady=16)
+        ctk.CTkLabel(ai_card, text="Proveedor de IA", font=self.FONTS["card_title"], text_color=COLORS["text_primary"]).grid(row=0, column=1, padx=(0, 20), pady=(16, 4), sticky="w")
+        ctk.CTkLabel(ai_card, text="Modo actual: Mock (sin coste, sin red)", font=self.FONTS["body"], text_color=COLORS["text_secondary"]).grid(row=1, column=1, padx=(0, 20), sticky="w")
+        ModernButton(ai_card, text="Configurar API", variant="secondary", command=self._on_configure_ai, width=160).grid(row=2, column=1, padx=(0, 20), pady=(0, 16), sticky="w")
+
+        # Sección: Motor
+        engine_card = ModernCard(frame)
+        engine_card.grid(row=3, column=0, sticky="ew", pady=8)
+        engine_card.grid_columnconfigure(1, weight=1)
+        ctk.CTkLabel(engine_card, text="⚙️", font=ctk.CTkFont(size=28)).grid(row=0, column=0, rowspan=2, padx=20, pady=16)
+        ctk.CTkLabel(engine_card, text="Motor Documental", font=self.FONTS["card_title"], text_color=COLORS["text_primary"]).grid(row=0, column=1, padx=(0, 20), pady=(16, 4), sticky="w")
+        self.config_engine_info = ctk.CTkLabel(engine_card, text="Versión: — | BD: —", font=self.FONTS["body"], text_color=COLORS["text_secondary"])
+        self.config_engine_info.grid(row=1, column=1, padx=(0, 20), sticky="w")
+        ModernButton(engine_card, text="Ver estado completo", variant="secondary", command=lambda: self._switch_view("mantenimiento"), width=160).grid(row=2, column=1, padx=(0, 20), pady=(0, 16), sticky="w")
+
+    # ─── Navegación ───
+    def _switch_view(self, view_name: str):
+        # Ocultar todas
+        for frame in self._view_frames.values():
+            frame.grid_remove()
+        # Desactivar botones
+        for btn in self._nav_buttons.values():
+            btn.set_active(False)
+        # Activar
+        self._view_frames[view_name].grid(row=0, column=0, sticky="nsew")
+        if view_name in self._nav_buttons:
+            self._nav_buttons[view_name].set_active(True)
+        self.current_view = view_name
+        # Cargar datos específicos de la vista
+        self._on_view_activated(view_name)
+
+    def _on_view_activated(self, view_name: str):
+        if view_name == "inicio":
+            self._refresh_engine_status()
+        elif view_name == "documentos":
+            self._refresh_documents()
+        elif view_name == "mantenimiento":
+            self._refresh_engine_status()
+        elif view_name == "configuracion":
+            self._refresh_config()
+
+    def _show_inicio(self): self._switch_view("inicio")
+    def _show_documentos(self): self._switch_view("documentos")
+    def _show_busqueda(self): self._switch_view("busqueda")
+    def _show_preguntar(self): self._switch_view("preguntar")
+    def _show_procesamiento(self): self._switch_view("procesamiento")
+    def _show_mantenimiento(self): self._switch_view("mantenimiento")
+    def _show_configuracion(self): self._switch_view("configuracion")
+
+    # ─── Carga inicial ───
     def _load_initial_data(self):
-        """Cargar datos iniciales."""
+        self._refresh_engine_status()
         self._refresh_documents()
 
-    def _refresh_documents(self):
-        """Actualizar lista de documentos usando adapter."""
+    # ─── Engine Status ───
+    def _refresh_engine_status(self):
         if not self.adapter:
             return
+        def do_status():
+            try:
+                result = self.adapter.get_engine_status()
+                self._job_queue.put(("engine_status", result))
+            except Exception as e:
+                self._job_queue.put(("error", str(e)))
+        threading.Thread(target=do_status, daemon=True).start()
 
-        # Verificar que la colección esté configurada antes de escanear
-        collection_root = self.adapter._get_tcda_collection_root()
-        if not collection_root and not self.adapter.repo.get_meta("collection_root"):
-            self._job_queue.put(("error", "Configure la colección en Ajustes"))
+    def _display_engine_status(self, result: OperationResult):
+        if not result.success or not result.data:
             return
+        data = result.data
+        # Actualizar tarjetas en Inicio
+        for key, label in [("docs", "documents_total"), ("pages", "pages_total"), ("indexed", "pages_with_text"), ("ocr_pending", "pending_ocr_pages")]:
+            if key in self.stat_cards and label in data:
+                self.stat_cards[key].value_label.configure(text=str(data[label]))
+        # Status en sidebar e Inicio
+        status_text = f"Docs: {data.get('documents_total', 0)} | Páginas: {data.get('pages_total', 0)} | FTS: {data.get('fts_index_rows', 0)}"
+        self.sidebar_status.set_status(status_text, "success")
+        self.inicio_engine_status.set_status(f"Motor OK · Proveedor: {data.get('provider_mode', 'mock')}", "success")
+        self.maint_engine_status.set_status(f"Motor OK · Proveedor: {data.get('provider_mode', 'mock')}", "success")
+        # Config
+        self.config_engine_info.configure(text=f"Versión: 1.0 | BD: {data.get('documents_total', 0)} docs")
+        # Collection path - usar SettingsService como fuente de verdad (A4)
+        coll = self.settings_service.get_collection_root() if self.settings_service else None
+        self.config_collection_path.configure(text=str(coll) if coll else "No configurada")
 
+    # ─── Documentos ───
+    def _refresh_documents(self):
+        if not self.adapter:
+            return
+        # Usar property pública collection_root (A4) en lugar de método privado
+        collection_root = self.adapter.collection_root
+        if not collection_root and not self.settings_service.get_collection_root():
+            self._job_queue.put(("error", "Configure la colección en Configuración"))
+            return
         def load_docs():
             try:
                 result = self.adapter.scan_collection()
                 self._job_queue.put(("documents_loaded", result))
             except Exception as e:
                 self._job_queue.put(("error", str(e)))
-
         threading.Thread(target=load_docs, daemon=True).start()
-        self.status_label.configure(text="Cargando documentos...")
-        self.progress_bar.set(0.3)
+        self._set_docs_loading(True)
 
-    def _on_search(self):
-        """Ejecutar búsqueda."""
-        query = self.search_entry.get().strip()
-        if not query or not self.adapter:
-            return
-
-        def do_search():
-            try:
-                result = self.adapter.search_documents(query, limit=20)
-                self._job_queue.put(("search_results", result))
-            except Exception as e:
-                self._job_queue.put(("error", str(e)))
-
-        threading.Thread(target=do_search, daemon=True).start()
-        self.status_label.configure(text=f"Buscando: {query}...")
-        self.progress_bar.set(0.3)
-
-    def _on_ask(self):
-        """Enviar pregunta al motor documental."""
-        question = self.ask_entry.get("1.0", "end").strip()
-        if not question or not self.adapter:
-            return
-
-        def do_ask():
-            try:
-                result = self.adapter.ask_document_question(question)
-                self._job_queue.put(("ask_result", result))
-            except Exception as e:
-                self._job_queue.put(("error", str(e)))
-
-        threading.Thread(target=do_ask, daemon=True).start()
-        self.status_label.configure(text="Procesando pregunta...")
-        self.progress_bar.set(0.3)
-        self.btn_ask_submit.configure(state="disabled")
-
-    def _run_maintenance(self, operation: str):
-        """Ejecutar operación de mantenimiento en hilo separado."""
-        if not self.adapter:
-            return
-
-        op_map = {
-            "validate_engine": self.adapter.validate_engine,
-            "reindex_collection": self.adapter.reindex_collection,
-            "clean_derived_data": self.adapter.clean_derived_data,
-        }
-        op_func = op_map.get(operation)
-        if not op_func:
-            return
-
-        def do_maintenance():
-            try:
-                result = op_func()
-                self._job_queue.put(("maintenance_result", (operation, result)))
-            except Exception as e:
-                self._job_queue.put(("error", str(e)))
-
-        # Deshabilitar botones durante la operación
-        self.btn_validate.configure(state="disabled")
-        self.btn_reindex.configure(state="disabled")
-        # btn_clean ya está deshabilitado permanentemente (no implementado)
-
-        threading.Thread(target=do_maintenance, daemon=True).start()
-        self.status_label.configure(text=f"Ejecutando {operation}...")
-        self.progress_bar.set(0.1)
-
-        # Limpiar resultado anterior
-        self.maintenance_result.configure(state="normal")
-        self.maintenance_result.delete("1.0", "end")
-        self.maintenance_result.insert("1.0", f"Ejecutando {operation}...")
-        self.maintenance_result.configure(state="disabled")
-
-    def _process_job_queue(self):
-        """Procesar resultados de jobs en hilo principal."""
-        try:
-            while True:
-                msg_type, data = self._job_queue.get_nowait()
-                if msg_type == "documents_loaded":
-                    self._display_documents(data)
-                elif msg_type == "search_results":
-                    self._display_search_results(data)
-                elif msg_type == "ask_result":
-                    self._display_ask_result(data)
-                elif msg_type == "maintenance_result":
-                    self._display_maintenance_result(data)
-                elif msg_type == "error":
-                    self._show_error(data)
-                elif msg_type == "job_progress":
-                    self.progress_bar.set(data.get("progress", 0))
-                    self.status_label.configure(text=data.get("message", ""))
-                elif msg_type == "job_completed":
-                    self.progress_bar.set(1.0)
-                    self.status_label.configure(text=data.get("message", "Completado"))
-                    self._refresh_documents()
-        except queue.Empty:
-            pass
-        finally:
-            self.after(100, self._process_job_queue)
+    def _set_docs_loading(self, loading: bool):
+        if loading:
+            for widget in self.docs_list_frame.winfo_children():
+                widget.grid_remove()
+            loading_label = ctk.CTkLabel(self.docs_list_frame, text="Cargando documentos...", font=self.FONTS["body"], text_color=COLORS["text_secondary"])
+            loading_label.grid(row=0, column=0, padx=40, pady=60)
+        else:
+            # `docs_empty` se reutiliza al alternar vistas: destruirlo deja un
+            # window path inválido al volver a Documentos.
+            for widget in self.docs_list_frame.winfo_children():
+                if widget is getattr(self, "docs_empty", None):
+                    continue
+                widget.destroy()
 
     def _display_documents(self, result: OperationResult):
-        """Mostrar lista de documentos en la UI."""
-        # Limpiar lista actual
-        for widget in self.doc_list_frame.winfo_children():
-            widget.destroy()
-
+        self._set_docs_loading(False)
         if not result.success:
-            error_label = ctk.CTkLabel(
-                self.doc_list_frame, text=f"Error: {result.message}", text_color="red"
-            )
-            error_label.grid(row=0, column=0, padx=10, pady=10)
-            self.status_label.configure(text="Error cargando documentos")
-            self.progress_bar.set(0)
+            error_label = ctk.CTkLabel(self.docs_list_frame, text=f"Error: {result.message}", font=self.FONTS["body"], text_color=COLORS["error"])
+            error_label.grid(row=0, column=0, padx=40, pady=60)
             return
 
         docs = result.data.get("documents", []) if result.data else []
         if not docs:
-            empty_label = ctk.CTkLabel(
-                self.doc_list_frame, text="No hay documentos en la colección"
-            )
-            empty_label.grid(row=0, column=0, padx=10, pady=20)
-        else:
-            for i, doc in enumerate(docs):
-                doc_frame = ctk.CTkFrame(self.doc_list_frame)
-                doc_frame.grid(row=i, column=0, sticky="ew", padx=5, pady=5)
-                doc_frame.grid_columnconfigure(1, weight=1)
+            self.docs_empty.grid(row=0, column=0, sticky="nsew", padx=40, pady=60)
+            return
 
-                # Nombre del archivo
-                name_label = ctk.CTkLabel(
-                    doc_frame, text=doc.get("filename", "Desconocido"), anchor="w"
-                )
-                name_label.grid(row=0, column=0, padx=10, pady=5, sticky="w")
+        self.docs_empty.grid_remove()
+        for i, doc in enumerate(docs):
+            self._create_doc_card(self.docs_list_frame, doc, i)
 
-                # Metadatos
-                meta_text = f"Páginas: {doc.get('page_count', 0)} | Tamaño: {doc.get('file_size', 0)} bytes"
-                meta_label = ctk.CTkLabel(
-                    doc_frame, text=meta_text, font=ctk.CTkFont(size=11), text_color="gray"
-                )
-                meta_label.grid(row=0, column=1, padx=10, pady=5, sticky="e")
+    def _create_doc_card(self, parent, doc, index):
+        card = ModernCard(parent)
+        card.grid(row=index, column=0, sticky="ew", padx=12, pady=6)
+        card.grid_columnconfigure(1, weight=1)
 
-        self.status_label.configure(text=f"{len(docs)} documentos cargados")
-        self.progress_bar.set(1.0)
+        # Icono tipo archivo
+        ctk.CTkLabel(card, text="📄", font=ctk.CTkFont(size=24)).grid(row=0, column=0, rowspan=2, padx=16, pady=12)
 
-    def _display_search_results(self, result: OperationResult):
-        """Mostrar resultados de búsqueda."""
-        self._display_documents(result)  # Reusa la misma lógica de visualización
-        if result.success:
-            count = len(result.data.get("documents", [])) if result.data else 0
-            self.status_label.configure(text=f"Búsqueda: {count} resultados")
-        else:
-            self.status_label.configure(text=f"Error en búsqueda: {result.message}")
+        # Nombre
+        name = doc.get("filename", "Desconocido")
+        ctk.CTkLabel(card, text=name, font=self.FONTS["body"], text_color=COLORS["text_primary"], anchor="w").grid(row=0, column=1, padx=(0, 12), pady=(12, 2), sticky="w")
+
+        # Metadatos
+        pages = doc.get("page_count", 0)
+        size = doc.get("file_size", 0)
+        size_str = f"{size/1024:.1f} KB" if size < 1024*1024 else f"{size/1024/1024:.1f} MB"
+        meta = f"{pages} páginas · {size_str}"
+        ctk.CTkLabel(card, text=meta, font=self.FONTS["body_small"], text_color=COLORS["text_secondary"]).grid(row=1, column=1, padx=(0, 12), pady=(0, 12), sticky="w")
+
+        # Botón ver detalles
+        ModernButton(card, text="Ver", variant="ghost", width=80, command=lambda d=doc: self._show_doc_detail(d)).grid(row=0, column=2, rowspan=2, padx=16, sticky="e")
+
+    def _show_doc_detail(self, doc):
+        """Mostrar detalles del documento usando get_document (acción show)."""
+        if not self.adapter:
+            return
+        doc_id = doc.get("document_id") or doc.get("id")
+        if not doc_id:
+            self._show_error("Documento sin ID válido")
+            return
+        
+        def load_detail():
+            try:
+                result = self.adapter.get_document(doc_id)
+                self._job_queue.put(("doc_detail", result))
+            except Exception as e:
+                self._job_queue.put(("error", str(e)))
+        
+        threading.Thread(target=load_detail, daemon=True).start()
+        # Mostrar loading en maintenance_result area
+        self.maintenance_result.configure(state="normal")
+        self.maintenance_result.delete("1.0", "end")
+        self.maintenance_result.insert("1.0", f"Cargando detalles de {doc.get('filename', doc_id)}...")
+        self.maintenance_result.configure(state="disabled")
+        self._switch_view("mantenimiento")
+
+    def _display_doc_detail(self, result: OperationResult):
+        """Presentar detalles del documento en maintenance_result."""
+        self.maintenance_result.configure(state="normal")
+        self.maintenance_result.delete("1.0", "end")
+        
+        if not result.success:
+            self.maintenance_result.insert("1.0", f"Error: {result.message}")
+            self.maintenance_result.configure(state="disabled")
+            return
+        
+        data = result.data or {}
+        documento = data.get("documento", data) if isinstance(data, dict) else {}
+        
+        lines = [
+            f"Documento: {documento.get('filename', 'N/A')}",
+            f"ID: {documento.get('document_id', 'N/A')}",
+            f"Ruta: {documento.get('relative_path', 'N/A')}",
+            f"Tamaño: {documento.get('file_size', 0)} bytes",
+            f"Páginas: {documento.get('page_count', 0)}",
+            f"Hash: {documento.get('content_sha256', 'N/A')[:16]}...",
+            "",
+            "Páginas:",
+        ]
+        
+        pages = documento.get("pages", [])
+        for p in pages[:20]:  # Limitar a 20 páginas
+            text_preview = p.get("text", "")[:80]
+            lines.append(f"  Pág {p.get('page_number', '?')}: {len(p.get('text', ''))} chars - {text_preview}...")
+        
+        if len(pages) > 20:
+            lines.append(f"  ... y {len(pages) - 20} páginas más")
+        
+        self.maintenance_result.insert("1.0", "\n".join(lines))
+        self.maintenance_result.configure(state="disabled")
+
+    # ─── Búsqueda ───
+    def _on_search(self):
+        query = self.search_entry.get().strip()
+        if not query or not self.adapter:
+            return
+        def do_search():
+            try:
+                result = self.adapter.search_documents(query, limit=20)
+                self._job_queue.put(("search_results", (query, result)))
+            except Exception as e:
+                self._job_queue.put(("error", str(e)))
+        threading.Thread(target=do_search, daemon=True).start()
+        self.search_empty.grid_remove()
+        for w in self.search_results_frame.winfo_children():
+            w.grid_remove()
+        loading = ctk.CTkLabel(self.search_results_frame, text=f"Buscando: {query}...", font=self.FONTS["body"], text_color=COLORS["text_secondary"])
+        loading.grid(row=0, column=0, padx=40, pady=60)
+
+    def _display_search_results(self, data: tuple):
+        query, result = data
+        for w in self.search_results_frame.winfo_children():
+            w.destroy()
+        if not result.success:
+            ctk.CTkLabel(self.search_results_frame, text=f"Error: {result.message}", font=self.FONTS["body"], text_color=COLORS["error"]).grid(row=0, column=0, padx=40, pady=60)
+            return
+        docs = result.data.get("documents", []) if result.data else []
+        if not docs:
+            self.search_empty = EmptyState(self.search_results_frame, icon="🔍", title=f'Sin resultados para "{query}"', message="Prueba con otros términos de búsqueda.")
+            self.search_empty.grid(row=0, column=0, sticky="nsew", padx=40, pady=60)
+            return
+        for i, doc in enumerate(docs):
+            self._create_doc_card(self.search_results_frame, doc, i)
+
+    def _clear_search(self):
+        self.search_entry.delete(0, "end")
+        for w in self.search_results_frame.winfo_children():
+            w.destroy()
+        self.search_empty = EmptyState(self.search_results_frame, icon="🔍", title="Sin resultados", message="Ingresa un término de búsqueda para encontrar documentos.")
+        self.search_empty.grid(row=0, column=0, sticky="nsew", padx=40, pady=60)
+
+    # ─── Preguntar ───
+    def _on_ask(self):
+        question = self.ask_entry.get("1.0", "end").strip()
+        if not question or not self.adapter:
+            return
+        provider = self.provider_var.get()
+        def do_ask():
+            try:
+                result = self.adapter.ask_document_question(question, provider=provider)
+                self._job_queue.put(("ask_result", result))
+            except Exception as e:
+                self._job_queue.put(("error", str(e)))
+        threading.Thread(target=do_ask, daemon=True).start()
+        self.btn_ask_submit.set_loading(True)
+        self.ask_result.configure(state="normal")
+        self.ask_result.delete("1.0", "end")
+        self.ask_result.insert("1.0", "Procesando pregunta...")
+        self.ask_result.configure(state="disabled")
 
     def _display_ask_result(self, result: OperationResult):
-        """Mostrar resultado de pregunta con respuesta y citas."""
+        self.btn_ask_submit.set_loading(False)
         self.ask_result.configure(state="normal")
         self.ask_result.delete("1.0", "end")
 
         if not result.success:
             self.ask_result.insert("1.0", f"Error: {result.message}")
-            self.status_label.configure(text=f"Error: {result.message}")
-            self.progress_bar.set(0)
         else:
             data = result.data or {}
             answer = data.get("answer", "Sin respuesta")
@@ -392,140 +956,891 @@ class MainWindow(ctk.CTk):
             provider = data.get("provider", "mock")
             warnings = data.get("warnings", [])
 
-            # Formatear respuesta
             output = [f"Modo: {provider}", "", answer]
-
             if evidence:
-                output.append("")
-                output.append("Evidencia:")
+                output.append(""); output.append("Evidencia:")
                 for e in evidence:
                     eid = e.get("id", "?")
                     text = e.get("text", "")[:300]
                     output.append(f"  [{eid}] {text}")
-
             if citations.get("invalid"):
-                output.append("")
-                output.append(f"⚠ Citas inválidas: {', '.join(citations['invalid'])}")
-
+                output.append(""); output.append(f"⚠ Citas inválidas: {', '.join(citations['invalid'])}")
             if warnings:
-                output.append("")
-                output.append("Avisos: " + "; ".join(warnings))
-
+                output.append(""); output.append("Avisos: " + "; ".join(warnings))
             self.ask_result.insert("1.0", "\n".join(output))
-            self.status_label.configure(text="Respuesta generada")
-            self.progress_bar.set(1.0)
-
         self.ask_result.configure(state="disabled")
-        self.btn_ask_submit.configure(state="normal")
+
+    def _clear_ask(self):
+        self.ask_entry.delete("1.0", "end")
+        self.ask_result.configure(state="normal")
+        self.ask_result.delete("1.0", "end")
+        self.ask_result.configure(state="disabled")
+
+    # ─── Procesamiento ───
+    def _on_scan_collection(self):
+        self._run_processing("scan_collection", "Escanear Colección", self.adapter.scan_collection)
+
+    def _on_update_collection(self):
+        self._run_processing("update_collection", "Actualizar Colección", lambda: self.adapter.update_collection(use_ocr=True))
+
+    def _on_process_ocr(self):
+        self._run_processing("process_pending_ocr", "Procesar OCR Pendiente", lambda: self.adapter.process_pending_ocr())
+
+    def _on_rebuild_index(self):
+        self._run_processing("rebuild_search_index", "Reconstruir Índice", self.adapter.rebuild_search_index)
+
+    def _run_processing(self, op_key: str, title: str, func):
+        if not self.adapter:
+            self._show_error("Motor no disponible")
+            return
+        if self._maintenance_running:
+            self._show_error("Operación en curso. Espere a que finalice.")
+            return
+
+        self.proc_progress_card.grid()
+        self.proc_progress_bar.set(0.1)
+        self.proc_status.configure(text=f"Iniciando {title}...")
+
+        def do_work():
+            try:
+                result = func()
+                self._job_queue.put(("processing_result", (op_key, title, result)))
+            except Exception as e:
+                self._job_queue.put(("error", str(e)))
+        threading.Thread(target=do_work, daemon=True).start()
+
+    def _display_processing_result(self, data: tuple):
+        op_key, title, result = data
+        self.proc_progress_bar.set(1.0)
+        if result.success:
+            self.proc_status.configure(text=f"{title} completado", text_color=COLORS["success"])
+            # Añadir a historial en Inicio
+            self._add_op_to_history(f"✅ {title}: {result.message}")
+        else:
+            self.proc_status.configure(text=f"Error en {title}", text_color=COLORS["error"])
+            self._add_op_to_history(f"❌ {title}: {result.message}")
+
+    def _add_op_to_history(self, text: str):
+        self.inicio_ops_list.configure(state="normal")
+        self.inicio_ops_list.insert("1.0", f"[{time.strftime('%H:%M:%S')}] {text}\n")
+        self.inicio_ops_list.configure(state="disabled")
+
+    # ─── Mantenimiento ───
+    def _on_validate_engine(self):
+        self._run_maintenance("validate_engine", "Validar Motor", self.adapter.validate_engine)
+
+    def _on_reindex_collection(self):
+        self._run_maintenance("reindex_collection", "Reindexar Colección", self.adapter.reindex_collection)
+
+    def _on_cleanup_requested(self):
+        if self._confirm_cleanup():
+            self._run_maintenance("clean_derived_data", "Limpiar Datos Derivados", self.adapter.clean_derived_data)
+
+    def _confirm_cleanup(self) -> bool:
+        if self._cleanup_confirmation_open or self._closing:
+            return False
+        self._cleanup_confirmation_open = True
+        confirmed = {"value": False}
+        dialog = None
+        dialog_destroyed = False
+
+        def on_cancel():
+            nonlocal dialog_destroyed
+            confirmed["value"] = False
+            dialog_destroyed = True
+            dialog.destroy()
+
+        def on_confirm():
+            nonlocal dialog_destroyed
+            confirmed["value"] = True
+            self._cleanup_auth_token = object()
+            dialog_destroyed = True
+            dialog.destroy()
+
+        try:
+            dialog = ctk.CTkToplevel(self)
+            dialog.title("Confirmar limpieza de datos derivados")
+            dialog.geometry("520x460")
+            dialog.resizable(False, False)
+            dialog.transient(self)
+            dialog.grab_set()
+            dialog.configure(fg_color=COLORS["bg_secondary"])
+
+            dialog.update_idletasks()
+            x = self.winfo_x() + (self.winfo_width() // 2) - (dialog.winfo_width() // 2)
+            y = self.winfo_y() + (self.winfo_height() // 2) - (dialog.winfo_height() // 2)
+            dialog.geometry(f"+{x}+{y}")
+
+            # Contenido con scroll
+            scroll = ctk.CTkScrollableFrame(dialog, fg_color="transparent")
+            scroll.pack(fill="both", expand=True, padx=20, pady=20)
+            scroll.grid_columnconfigure(0, weight=1)
+
+            # Warning header
+            warn_frame = ctk.CTkFrame(scroll, fg_color=COLORS["destructive_bg"], corner_radius=8)
+            warn_frame.grid(row=0, column=0, sticky="ew", pady=(0, 16))
+            warn_frame.grid_columnconfigure(0, weight=1)
+            ctk.CTkLabel(warn_frame, text="⚠️ OPERACIÓN DESTRUCTIVA", font=self.FONTS["card_title"], text_color=COLORS["error"]).grid(row=0, column=0, padx=16, pady=12)
+            ctk.CTkLabel(warn_frame, text="Esta acción no se puede deshacer completamente. Se creará un respaldo antes de proceder.", font=self.FONTS["body_small"], text_color=COLORS["text_secondary"], wraplength=440).grid(row=1, column=0, padx=16, pady=(0, 12))
+
+            # Qué se elimina
+            del_frame = ModernCard(scroll)
+            del_frame.grid(row=1, column=0, sticky="ew", pady=(0, 12))
+            del_frame.grid_columnconfigure(0, weight=1)
+            ctk.CTkLabel(del_frame, text="🗑️ Se ELIMINARÁ permanentemente:", font=self.FONTS["label"], text_color=COLORS["error"]).grid(row=0, column=0, padx=16, pady=(12, 8), sticky="w")
+            for item in [
+                "Textos extraídos de las páginas (extracción digital + OCR)",
+                "Metadatos de extracción/OCR (método, calidad, motor, idioma, versión)",
+                "Índice de búsqueda FTS5 completo",
+                "Artefactos marcados como 'derived'"
+            ]:
+                ctk.CTkLabel(del_frame, text=f"  • {item}", font=self.FONTS["body_small"], text_color=COLORS["text_secondary"], anchor="w").grid(sticky="w", padx=24, pady=2)
+
+            # Qué se conserva
+            keep_frame = ModernCard(scroll)
+            keep_frame.grid(row=2, column=0, sticky="ew", pady=(0, 12))
+            keep_frame.grid_columnconfigure(0, weight=1)
+            ctk.CTkLabel(keep_frame, text="✅ Se CONSERVARÁ:", font=self.FONTS["label"], text_color=COLORS["success"]).grid(row=0, column=0, padx=16, pady=(12, 8), sticky="w")
+            for item in [
+                "Documentos originales y archivos PDF (solo lectura)",
+                "Estructura de páginas, relaciones y claves foráneas",
+                "Historial de procesamiento, configuración y perfiles"
+            ]:
+                ctk.CTkLabel(keep_frame, text=f"  • {item}", font=self.FONTS["body_small"], text_color=COLORS["text_secondary"], anchor="w").grid(sticky="w", padx=24, pady=2)
+
+            # Seguridad
+            sec_frame = ModernCard(scroll)
+            sec_frame.grid(row=3, column=0, sticky="ew", pady=(0, 12))
+            sec_frame.grid_columnconfigure(0, weight=1)
+            ctk.CTkLabel(sec_frame, text="🔒 Mecanismo de seguridad:", font=self.FONTS["label"], text_color=COLORS["cyan_primary"]).grid(row=0, column=0, padx=16, pady=(12, 8), sticky="w")
+            for item in [
+                "Respaldo verificado ANTES de cualquier modificación (SQLite Backup API + integrity_check)",
+                "Si hay error: restauración automática desde el respaldo verificado",
+                "Respaldo solo se elimina tras confirmar éxito + verificación post-commit",
+                "Operación puede tardar varios minutos según tamaño de la BD"
+            ]:
+                ctk.CTkLabel(sec_frame, text=f"  • {item}", font=self.FONTS["body_small"], text_color=COLORS["text_secondary"], anchor="w").grid(sticky="w", padx=24, pady=2)
+
+            # Pregunta final
+            ctk.CTkLabel(scroll, text="¿Desea continuar con la limpieza?", font=self.FONTS["body"], text_color=COLORS["text_primary"]).grid(row=4, column=0, pady=(16, 8))
+
+            # Botones
+            btn_frame = ctk.CTkFrame(scroll, fg_color="transparent")
+            btn_frame.grid(row=5, column=0, pady=(0, 12))
+            ModernButton(btn_frame, text="Cancelar", variant="ghost", width=140, command=on_cancel).pack(side="left", padx=8)
+            ModernButton(btn_frame, text="Confirmar limpieza", variant="destructive", width=180, command=on_confirm).pack(side="left", padx=8)
+
+            dialog.bind("<Return>", lambda e: on_confirm())
+            dialog.bind("<Escape>", lambda e: on_cancel())
+            dialog.protocol("WM_DELETE_WINDOW", on_cancel)
+
+            self.wait_window(dialog)
+        finally:
+            self._cleanup_confirmation_open = False
+            if dialog is not None and not dialog_destroyed:
+                try:
+                    dialog.grab_release()
+                    dialog.destroy()
+                except Exception as e:
+                    logging.getLogger(__name__).warning("no se pudo cerrar el diálogo: %s", e)
+        return confirmed["value"]
+
+    def _run_maintenance(self, operation: str, display_name: str, op_func):
+        if self._closing:
+            return
+        if not self.adapter:
+            self._show_error("Motor documental no disponible")
+            return
+        if self._maintenance_running:
+            self._show_error("Operación en curso. Espere a que finalice.")
+            return
+
+        # Para clean_derived_data, exigir autorización
+        if operation == "clean_derived_data":
+            if self._cleanup_auth_token is None:
+                self._show_error("Limpieza no autorizada: falta confirmación del usuario.")
+                return
+            self._cleanup_auth_token = None  # Consumo: no reutilizable
+
+        # Token de operación
+        self._operation_token += 1
+        self._current_operation_token = self._operation_token
+        self._maintenance_running = True
+        self._worker_finished_event.clear()
+        self._outcome_communicated = False
+
+        # Deshabilitar botones de mantenimiento
+        for attr in _MAINT_BUTTON_NAMES:
+            btn = getattr(self, attr, None)
+            if btn:
+                btn.configure(state="disabled")
+
+        op_token = self._current_operation_token
+        self.maint_progress.set(0.1)
+        self.maintenance_result.configure(state="normal")
+        self.maintenance_result.delete("1.0", "end")
+        self.maintenance_result.insert("1.0", f"Ejecutando {display_name}...")
+        self.maintenance_result.configure(state="disabled")
+
+        def do_maintenance():
+            # Verificar cancelación antes de iniciar (Grupo 5) - usar __dict__ para evitar recursión en Tk
+            cancel_event = self.__dict__.get('_shutdown_cancel_event')
+            if cancel_event is not None and cancel_event.is_set():
+                return
+            try:
+                result = op_func()
+                # Verificar cancelación después de la operación
+                cancel_event = self.__dict__.get('_shutdown_cancel_event')
+                if cancel_event is not None and cancel_event.is_set():
+                    return
+                if not self._closing:
+                    try:
+                        self._job_queue.put_nowait(("maintenance_result", (operation, display_name, result)))
+                        self._outcome_communicated = True
+                    except queue.Full:
+                        pass
+            except Exception as e:
+                if not self._closing:
+                    try:
+                        self._job_queue.put_nowait(("error", str(e)))
+                        self._outcome_communicated = True
+                    except queue.Full:
+                        pass
+            finally:
+                if self._last_completed_token is None or op_token > self._last_completed_token:
+                    self._last_completed_token = op_token
+                self._worker_finished_event.set()
+                try:
+                    self._job_queue.put_nowait(("worker_finished", (operation, op_token)))
+                except queue.Full:
+                    pass
+
+        try:
+            self._maintenance_thread = threading.Thread(target=do_maintenance, daemon=True)
+            self._maintenance_thread.start()
+        except Exception as e:
+            self._maintenance_running = False
+            self._maintenance_thread = None
+            self._reset_maintenance_buttons()
+            self._show_error(f"Error al iniciar operación: {e}")
+
+    def _reset_maintenance_buttons(self):
+        self._maintenance_running = False
+        for attr in _MAINT_BUTTON_NAMES:
+            btn = getattr(self, attr, None)
+            if btn:
+                btn.configure(state="normal")
 
     def _display_maintenance_result(self, data: tuple):
-        """Mostrar resultado de operación de mantenimiento."""
-        operation, result = data
+        operation, display_name, result = data
+        try:
+            self.maintenance_result.configure(state="normal")
+            self.maintenance_result.delete("1.0", "end")
+
+            if operation == "clean_derived_data":
+                self._display_cleanup_result(result)
+            else:
+                self._display_generic_maintenance_result(display_name, result)
+        finally:
+            self._reset_maintenance_buttons()
+            self.maint_progress.set(1.0 if result.success else 0)
+
+    def _display_generic_maintenance_result(self, display_name: str, result: OperationResult):
+        if not result.success:
+            output = [f"Operación: {display_name}", f"Estado: Error", "", f"Mensaje: {result.message}"]
+            if result.error:
+                output.append(f"Código: {result.error}")
+            self.maintenance_result.insert("1.0", "\n".join(output))
+            self.maintenance_result.configure(state="disabled")
+            return
+
+        res_data = result.data or {}
+        output = [f"Operación: {display_name}", f"Estado: Éxito", ""]
+
+        if "integrity_sqlite" in res_data:
+            output.append("Reporte de validación:")
+            output.append(f"  Integridad SQLite: {res_data.get('integrity_sqlite', 'N/A')}")
+            output.append(f"  Problemas FK: {res_data.get('foreign_key_issues', 0)}")
+            output.append(f"  Coherencia FTS: {'OK' if res_data.get('fts_coherence') else 'FALLA'}")
+            output.append(f"  Docs sin hash: {res_data.get('documents_without_hash', 0)}")
+            output.append(f"  Páginas OCR pendientes: {res_data.get('pending_ocr_pages', 0)}")
+            if res_data.get('quality_distribution'):
+                output.append("  Calidad páginas:")
+                for k, v in res_data['quality_distribution'].items():
+                    output.append(f"    {k}: {v}")
+
+        elif "fts_reindexed" in res_data:
+            output.append("Reindexación completada:")
+            output.append(f"  FTS5 rebuild: {res_data.get('fts_reindexed', 'N/A')}")
+            output.append(f"  OCR procesado: {res_data.get('ocr_pages_processed', 'N/A')}")
+            output.append(f"  Validación: {res_data.get('validation', 'N/A')}")
+
+        self.maintenance_result.insert("1.0", "\n".join(output))
+        self.maintenance_result.configure(state="disabled")
+
+    def _display_cleanup_result(self, result: OperationResult):
+        """Presentación correcta de CleanupReportDTO."""
         self.maintenance_result.configure(state="normal")
         self.maintenance_result.delete("1.0", "end")
 
         if not result.success:
-            self.maintenance_result.insert("1.0", f"Error en {operation}: {result.message}")
-            self.status_label.configure(text=f"Error: {result.message}")
-            self.progress_bar.set(0)
+            if result.data:
+                dto = result.data
+                items = dto.get("items_removed", 0)
+                backup_avail = dto.get("backup_available", False)
+                restore_possible = dto.get("restoration_possible", False)
+                errors = dto.get("errors", [])
+
+                output = [f"Operación: clean_derived_data", f"Estado: Fallo", ""]
+                output.append(f"Mensaje: {result.message}")
+
+                if backup_avail:
+                    output.append("")
+                    output.append("⚠ Respaldo válido conservado para eventual recuperación.")
+                    output.append(f"  Respaldo disponible: Sí")
+                    output.append(f"  Restauración posible: Sí")
+                else:
+                    output.append("")
+                    output.append("✗ No hay respaldo válido disponible.")
+                    output.append(f"  Respaldo disponible: No")
+                    output.append(f"  Restauración posible: No")
+
+                if items > 0:
+                    output.append(f"  Elementos eliminados (persistentes): {items}")
+                else:
+                    output.append(f"  Elementos eliminados: 0 (operación revertida)")
+
+                if errors:
+                    output.append("")
+                    output.append("Errores registrados:")
+                    for err in errors:
+                        output.append(f"  - {err}")
+
+                if result.error:
+                    output.append("")
+                    output.append(f"Código de error: {result.error}")
+
+                self.maintenance_result.insert("1.0", "\n".join(output))
+            else:
+                output = [
+                    f"Operación: clean_derived_data",
+                    f"Estado: Fallo",
+                    "",
+                    f"Mensaje: {result.message}",
+                ]
+                if result.error:
+                    output.append(f"Código: {result.error}")
+                output.append("")
+                output.append("No hay información estructurada sobre el estado del respaldo.")
+                self.maintenance_result.insert("1.0", "\n".join(output))
+
+            self.maintenance_result.configure(state="disabled")
+            return
+
+        # Éxito
+        dto = result.data or {}
+        items = dto.get("items_removed", 0)
+        backup_avail = dto.get("backup_available", False)
+        restore_possible = dto.get("restoration_possible", False)
+        errors = dto.get("errors", [])
+
+        if items == 0 and not errors:
+            output = [
+                f"Operación: clean_derived_data",
+                f"Estado: Éxito",
+                "",
+                "La base de datos no contenía datos derivados que requirieran limpieza.",
+            ]
         else:
-            res_data = result.data or {}
-            output = [f"Operación: {operation}", f"Estado: {'Éxito' if result.success else 'Fallo'}", ""]
+            output = [
+                f"Operación: clean_derived_data",
+                f"Estado: Éxito",
+                "",
+                f"Limpieza completada. Elementos eliminados: {items}.",
+            ]
 
-            if operation == "validate_engine":
-                output.append("Reporte de validación:")
-                output.append(f"  Integridad SQLite: {res_data.get('integrity_sqlite', 'N/A')}")
-                output.append(f"  Problemas FK: {res_data.get('foreign_key_issues', 0)}")
-                output.append(f"  Coherencia FTS: {'OK' if res_data.get('fts_coherence') else 'FALLA'}")
-                output.append(f"  Docs sin hash: {res_data.get('documents_without_hash', 0)}")
-                output.append(f"  Páginas OCR pendientes: {res_data.get('pending_ocr_pages', 0)}")
-                if res_data.get('quality_distribution'):
-                    output.append("  Calidad páginas:")
-                    for k, v in res_data['quality_distribution'].items():
-                        output.append(f"    {k}: {v}")
+        if backup_avail:
+            output.append("")
+            output.append("⚠ Respaldo conservado (error al eliminar temporales).")
+            output.append(f"  Respaldo disponible: Sí")
+            output.append(f"  Restauración posible: Sí")
+            if errors:
+                output.append("  Errores de limpieza de temporales:")
+                for err in errors:
+                    output.append(f"    - {err}")
+        else:
+            output.append("")
+            output.append("Respaldo eliminado tras verificación exitosa.")
+            output.append(f"  Respaldo disponible: No")
+            output.append(f"  Restauración posible: No")
+            if errors:
+                output.append("  Errores registrados:")
+                for err in errors:
+                    output.append(f"    - {err}")
 
-            elif operation == "reindex_collection":
-                output.append("Reindexación completada:")
-                output.append(f"  FTS5 rebuild: {res_data.get('fts_rebuild', 'N/A')}")
-                output.append(f"  OCR procesado: {res_data.get('ocr_processed', 'N/A')}")
-                output.append(f"  Validación: {res_data.get('validation', 'N/A')}")
-
-            elif operation == "clean_derived_data":
-                output.append("Limpieza de datos derivados:")
-                output.append(f"  Detalle: {res_data.get('detail', result.message)}")
-
-            self.maintenance_result.insert("1.0", "\n".join(output))
-            self.status_label.configure(text=f"{operation} completado")
-            self.progress_bar.set(1.0)
-
+        self.maintenance_result.insert("1.0", "\n".join(output))
         self.maintenance_result.configure(state="disabled")
-        # Re-habilitar botones
-        self.btn_validate.configure(state="normal")
-        self.btn_reindex.configure(state="normal")
-        # btn_clean permanece deshabilitado (no implementado)
 
-    def _show_documents(self):
-        """Mostrar vista de documentos."""
-        self.current_view = "documents"
-        self.ask_frame.grid_remove()
-        self.maintenance_frame.grid_remove()
-        self.doc_list_frame.grid()
-        self.toolbar.grid()
-        self._refresh_documents()
+    # ─── Configuración ───
+    def _refresh_config(self):
+        self._refresh_engine_status()
 
-    def _show_search(self):
-        """Mostrar vista de búsqueda (enfoca el campo)."""
-        self.current_view = "search"
-        self.ask_frame.grid_remove()
-        self.maintenance_frame.grid_remove()
-        self.doc_list_frame.grid()
-        self.toolbar.grid()
-        self.search_entry.focus()
+    def _on_select_collection(self):
+        # Usar tkinter filedialog
+        import tkinter as tk
+        from tkinter import filedialog
+        root = tk.Tk()
+        root.withdraw()
+        root.attributes('-topmost', True)
+        path = filedialog.askdirectory(title="Seleccionar carpeta de colección")
+        root.destroy()
+        if path and self.settings_service:
+            # Guardar vía SettingsService (A3, A4)
+            self.settings_service.set_collection_root(Path(path))
+            self._refresh_engine_status()
+            self._show_error(f"Colección configurada: {path}")
 
-    def _show_jobs(self):
-        """Mostrar vista de jobs."""
-        self.current_view = "jobs"
-        self.ask_frame.grid_remove()
-        self.maintenance_frame.grid_remove()
-        self.doc_list_frame.grid()
-        self.toolbar.grid()
-        # TODO: Implementar vista de jobs con job_history
-        self.status_label.configure(text="Vista de jobs - pendiente de implementar")
+    def _on_configure_ai(self):
+        """Diálogo funcional para configurar proveedor de IA (A7) con autorización explícita (A9)."""
+        if not self.settings_service or not self.credential_service:
+            self._show_error("Servicios no disponibles")
+            return
+        
+        dialog = ctk.CTkToplevel(self)
+        dialog.title("Configurar Proveedor de IA")
+        dialog.geometry("520x550")
+        dialog.resizable(False, False)
+        dialog.transient(self)
+        dialog.grab_set()
+        dialog.configure(fg_color=COLORS["bg_secondary"])
+        
+        # Centrar
+        dialog.update_idletasks()
+        x = self.winfo_x() + (self.winfo_width() // 2) - (dialog.winfo_width() // 2)
+        y = self.winfo_y() + (self.winfo_height() // 2) - (dialog.winfo_height() // 2)
+        dialog.geometry(f"+{x}+{y}")
+        
+        scroll = ctk.CTkScrollableFrame(dialog, fg_color="transparent")
+        scroll.pack(fill="both", expand=True, padx=20, pady=20)
+        scroll.grid_columnconfigure(0, weight=1)
+        
+        # Proveedor actual
+        current_provider = self.adapter.provider_mode if self.adapter else "mock"
+        ctk.CTkLabel(scroll, text="Proveedor actual:", font=self.FONTS["label"], text_color=COLORS["text_secondary"]).grid(row=0, column=0, sticky="w", pady=(0, 4))
+        
+        provider_var = ctk.StringVar(value=current_provider)
+        provider_combo = ctk.CTkComboBox(
+            scroll, values=["mock", "api"], variable=provider_var,
+            width=200, height=32, font=self.FONTS["body"],
+            fg_color=COLORS["bg_card"], border_color=COLORS["border"],
+            button_color=COLORS["cyan_primary"], button_hover_color=COLORS["cyan_secondary"],
+            dropdown_fg_color=COLORS["bg_card"], dropdown_hover_color=COLORS["bg_card_hover"],
+            text_color=COLORS["text_primary"]
+        )
+        provider_combo.grid(row=1, column=0, sticky="ew", pady=(0, 16))
+        
+        # Parámetros API (solo visibles si api)
+        api_frame = ctk.CTkFrame(scroll, fg_color="transparent")
+        api_frame.grid(row=2, column=0, sticky="ew", pady=(0, 16))
+        api_frame.grid_columnconfigure(1, weight=1)
+        
+        ctk.CTkLabel(api_frame, text="Base URL:", font=self.FONTS["body_small"], text_color=COLORS["text_secondary"]).grid(row=0, column=0, sticky="w", padx=(0, 8))
+        base_url_var = ctk.StringVar(value=os.getenv("TCDA_AI_BASE_URL", "https://api.openai.com/v1"))
+        base_url_entry = ctk.CTkEntry(api_frame, textvariable=base_url_var, font=self.FONTS["body"], fg_color=COLORS["bg_card"], border_color=COLORS["border"])
+        base_url_entry.grid(row=0, column=1, sticky="ew", pady=4)
+        
+        ctk.CTkLabel(api_frame, text="Modelo:", font=self.FONTS["body_small"], text_color=COLORS["text_secondary"]).grid(row=1, column=0, sticky="w", padx=(0, 8))
+        model_var = ctk.StringVar(value=os.getenv("TCDA_AI_MODEL", "gpt-4o-mini"))
+        model_entry = ctk.CTkEntry(api_frame, textvariable=model_var, font=self.FONTS["body"], fg_color=COLORS["bg_card"], border_color=COLORS["border"])
+        model_entry.grid(row=1, column=1, sticky="ew", pady=4)
+        
+        ctk.CTkLabel(api_frame, text="API Key:", font=self.FONTS["body_small"], text_color=COLORS["text_secondary"]).grid(row=2, column=0, sticky="w", padx=(0, 8))
+        api_key_var = ctk.StringVar()
+        api_key_entry = ctk.CTkEntry(api_frame, textvariable=api_key_var, font=self.FONTS["body"], fg_color=COLORS["bg_card"], border_color=COLORS["border"], show="*")
+        api_key_entry.grid(row=2, column=1, sticky="ew", pady=4)
+        
+        # Mostrar/ocultar API frame según proveedor
+        def on_provider_change(*_):
+            if provider_var.get() == "api":
+                api_frame.grid()
+            else:
+                api_frame.grid_remove()
+        provider_var.trace_add("write", on_provider_change)
+        on_provider_change()
+        
+        # Guardar API key existente si hay
+        existing_key = self.credential_service.get_api_key("api")
+        if existing_key:
+            api_key_var.set("*" * len(existing_key))
+        
+        # --- Sección de Autorización Explícita (A9) ---
+        auth_frame = ctk.CTkFrame(scroll, fg_color=COLORS["bg_card"], border_width=1, border_color=COLORS["border"], corner_radius=8)
+        auth_frame.grid(row=3, column=0, sticky="ew", pady=(0, 16))
+        auth_frame.grid_columnconfigure(0, weight=1)
+        
+        ctk.CTkLabel(auth_frame, text="🔐 Autorización del Proveedor API", font=self.FONTS["label"], text_color=COLORS["cyan_primary"]).grid(row=0, column=0, padx=16, pady=(12, 4), sticky="w")
+        ctk.CTkLabel(auth_frame, text="La autorización es independiente de la configuración de credenciales.\nSe requiere consentimiento explícito para usar el proveedor API.", font=self.FONTS["body_small"], text_color=COLORS["text_secondary"], wraplength=440, justify="left").grid(row=1, column=0, padx=16, pady=(0, 12), sticky="w")
+        
+        # Estado de autorización
+        auth_status_var = ctk.StringVar()
+        auth_status_label = ctk.CTkLabel(auth_frame, textvariable=auth_status_var, font=self.FONTS["body"], text_color=COLORS["text_secondary"])
+        auth_status_label.grid(row=2, column=0, padx=16, pady=(0, 8), sticky="w")
+        
+        def refresh_auth_status():
+            authorized = self.settings_service.is_ai_provider_authorized() if self.settings_service else False
+            has_key = bool(self.credential_service.get_api_key("api")) if self.credential_service else False
+            if authorized:
+                auth_status_var.set(f"✅ Autorizado · Key en Credential Manager: {'Sí' if has_key else 'No'}")
+                auth_status_label.configure(text_color=COLORS["success"])
+            else:
+                auth_status_var.set(f"❌ No autorizado · Key en Credential Manager: {'Sí' if has_key else 'No'}")
+                auth_status_label.configure(text_color=COLORS["warning"])
+        
+        # Botones de autorización
+        auth_btn_frame = ctk.CTkFrame(auth_frame, fg_color="transparent")
+        auth_btn_frame.grid(row=3, column=0, padx=16, pady=(0, 12), sticky="ew")
+        auth_btn_frame.grid_columnconfigure((0, 1), weight=1)
+        
+        def authorize_api():
+            if not self.credential_service or not self.credential_service.get_api_key("api"):
+                status_label.configure(text="Primero configure y guarde la API Key", text_color=COLORS["error"])
+                return
+            if self.settings_service.set_ai_provider_authorized(True):
+                refresh_auth_status()
+                status_label.configure(text="Proveedor API autorizado explícitamente", text_color=COLORS["success"])
+            else:
+                status_label.configure(text="Error al autorizar", text_color=COLORS["error"])
+        
+        def revoke_authorization():
+            if self.settings_service.revoke_ai_provider_authorization():
+                refresh_auth_status()
+                status_label.configure(text="Autorización revocada", text_color=COLORS["warning"])
+            else:
+                status_label.configure(text="Error al revocar autorización", text_color=COLORS["error"])
+        
+        def on_authorize_click():
+            authorize_api()
+            # Actualizar adapter si está en modo api
+            if self.adapter and provider_var.get() == "api":
+                # La autorización se verifica en _is_api_authorized() via settings_service
+                pass
+        
+        def on_revoke_click():
+            revoke_authorization()
+            if self.adapter:
+                # Forzar modo mock si se revoca autorización
+                pass
+        
+        authorize_btn = ModernButton(auth_btn_frame, text="✅ Autorizar API", variant="success", command=on_authorize_click)
+        authorize_btn.grid(row=0, column=0, padx=4, sticky="ew")
+        
+        revoke_btn = ModernButton(auth_btn_frame, text="❌ Revocar", variant="destructive", command=on_revoke_click)
+        revoke_btn.grid(row=0, column=1, padx=4, sticky="ew")
+        
+        def update_auth_buttons():
+            authorized = self.settings_service.is_ai_provider_authorized() if self.settings_service else False
+            has_key = bool(self.credential_service.get_api_key("api")) if self.credential_service else False
+            if authorized:
+                authorize_btn.configure(state="disabled")
+                revoke_btn.configure(state="normal")
+            else:
+                authorize_btn.configure(state="normal" if has_key else "disabled")
+                revoke_btn.configure(state="disabled")
+        
+        def on_provider_change(*_):
+            if provider_var.get() == "api":
+                api_frame.grid()
+                auth_frame.grid()
+            else:
+                api_frame.grid_remove()
+                auth_frame.grid_remove()
+            update_auth_buttons()
+        
+        provider_var.trace_add("write", on_provider_change)
+        on_provider_change()
+        
+        # Guardar API key existente si hay
+        existing_key = self.credential_service.get_api_key("api")
+        if existing_key:
+            api_key_var.set("*" * len(existing_key))
+        
+        refresh_auth_status()
+        update_auth_buttons()
+        
+        # Status
+        status_label = ctk.CTkLabel(scroll, text="", font=self.FONTS["body_small"], text_color=COLORS["text_secondary"])
+        status_label.grid(row=4, column=0, pady=(8, 16))
+        
+        def save_config():
+            provider = provider_var.get()
+            base_url = base_url_var.get().strip()
+            model = model_var.get().strip()
+            api_key = api_key_var.get().strip()
+            
+            if provider == "api":
+                if not base_url or not model:
+                    status_label.configure(text="Base URL y modelo son requeridos para API", text_color=COLORS["error"])
+                    return
+                # Guardar parámetros no secretos en env
+                os.environ["TCDA_AI_PROVIDER"] = "api"
+                os.environ["TCDA_AI_BASE_URL"] = base_url
+                os.environ["TCDA_AI_MODEL"] = model
+                # Guardar API key en Credential Manager (A8)
+                if api_key and api_key != "*" * len(api_key):
+                    if not self.credential_service.set_api_key("api", api_key):
+                        status_label.configure(text="Error guardando API key en Credential Manager", text_color=COLORS["error"])
+                        return
+                # Actualizar adapter
+                if self.adapter:
+                    self.adapter.provider_mode = "api"
+            else:
+                os.environ["TCDA_AI_PROVIDER"] = "mock"
+                if self.adapter:
+                    self.adapter.provider_mode = "mock"
+            
+            # Guardar proveedor en SettingsService
+            providers = self.settings_service.get_all_providers()
+            provider_id = "api" if provider == "api" else "mock"
+            if not any(p.get("id") == provider_id for p in providers):
+                self.settings_service.save_provider(provider_id, provider.capitalize(), base_url, model)
+            
+            # Refrescar UI
+            self._refresh_engine_status()
+            status_label.configure(text="Configuración guardada", text_color=COLORS["success"])
+            dialog.after(1500, dialog.destroy)
+        
+        btn_frame = ctk.CTkFrame(scroll, fg_color="transparent")
+        btn_frame.grid(row=5, column=0, pady=(0, 12))
+        ModernButton(btn_frame, text="Cancelar", variant="ghost", width=140, command=dialog.destroy).pack(side="left", padx=8)
+        ModernButton(btn_frame, text="Guardar", variant="primary", width=140, command=save_config).pack(side="left", padx=8)
+        
+        dialog.bind("<Escape>", lambda e: dialog.destroy())
+        dialog.protocol("WM_DELETE_WINDOW", dialog.destroy)
+        self.wait_window(dialog)
 
-    def _show_ask(self):
-        """Mostrar vista de preguntar."""
-        self.current_view = "ask"
-        self.toolbar.grid_remove()
-        self.doc_list_frame.grid_remove()
-        self.maintenance_frame.grid_remove()
-        self.ask_frame.grid(row=0, column=0, rowspan=3, sticky="nsew", padx=20, pady=20)
-        self.ask_entry.focus()
+    # ─── Job Queue Processing ───
+    def _process_job_queue(self):
+        if self._closing:
+            worker_finished_detected = False
+            while True:
+                try:
+                    msg_type, data = self._job_queue.get_nowait()
+                except queue.Empty:
+                    break
+                try:
+                    if msg_type == "maintenance_result":
+                        if not self._shutdown_started and not self._shutdown_completed:
+                            self._display_maintenance_result(data)
+                    elif msg_type == "error":
+                        if not self._shutdown_started and not self._shutdown_completed:
+                            self._show_error(data)
+                    elif msg_type == "worker_finished":
+                        worker_finished_detected = True
+                        self._shutdown_pending = False
+                        self._do_shutdown()
+                except Exception as e:
+                    if not self._shutdown_started and not self._shutdown_completed:
+                        self._show_error(f"Error en cierre: {e}")
 
-    def _show_maintenance(self):
-        """Mostrar vista de mantenimiento."""
-        self.current_view = "maintenance"
-        self.toolbar.grid_remove()
-        self.doc_list_frame.grid_remove()
-        self.ask_frame.grid_remove()
-        self.maintenance_frame.grid(row=0, column=0, rowspan=3, sticky="nsew", padx=20, pady=20)
+            if not worker_finished_detected and self._worker_finished_event.is_set():
+                worker_finished_detected = True
+                self._shutdown_pending = False
+                self._do_shutdown()
+
+            if not self._shutdown_completed:
+                if self._shutdown_deadline is not None and time.monotonic() >= self._shutdown_deadline:
+                    self._abort_shutdown_timeout()
+                else:
+                    try:
+                        self.after(100, self._process_job_queue)
+                    except Exception as e:
+                        logging.getLogger(__name__).error("polling cierre falló: %s", e)
+            return
+
+        try:
+            while True:
+                try:
+                    msg_type, data = self._job_queue.get_nowait()
+                except queue.Empty:
+                    break
+                try:
+                    if msg_type == "documents_loaded":
+                        self._display_documents(data)
+                    elif msg_type == "search_results":
+                        self._display_search_results(data)
+                    elif msg_type == "ask_result":
+                        self._display_ask_result(data)
+                    elif msg_type == "maintenance_result":
+                        self._display_maintenance_result(data)
+                    elif msg_type == "engine_status":
+                        self._display_engine_status(data)
+                    elif msg_type == "doc_detail":
+                        self._display_doc_detail(data)
+                    elif msg_type == "processing_result":
+                        self._display_processing_result(data)
+                    elif msg_type == "error":
+                        self._show_error(data)
+                    elif msg_type == "worker_finished":
+                        if isinstance(data, tuple) and len(data) == 2:
+                            _op, token = data
+                            if token != self._current_operation_token:
+                                pass
+                            elif self._maintenance_running:
+                                self._reset_maintenance_buttons()
+                                if self._shutdown_pending:
+                                    self._shutdown_pending = False
+                                    self._do_shutdown()
+                        elif self._maintenance_running:
+                            self._reset_maintenance_buttons()
+                            if self._shutdown_pending:
+                                self._shutdown_pending = False
+                                self._do_shutdown()
+                    elif msg_type == "job_progress":
+                        self.maint_progress.set(data.get("progress", 0))
+                except Exception as e:
+                    self._show_error(f"Error procesando mensaje: {e}")
+
+            # Fallback por evento
+            if (self._maintenance_running
+                    and self._worker_finished_event.is_set()
+                    and self._last_completed_token is not None
+                    and self._last_completed_token == self._current_operation_token):
+                self._reset_maintenance_buttons()
+                if self._shutdown_pending:
+                    self._shutdown_pending = False
+                    self._do_shutdown()
+                if not self._outcome_communicated:
+                    self._show_error("No se pudo comunicar el resultado. Estado restablecido.")
+        finally:
+            if not self._closing:
+                self.after(100, self._process_job_queue)
 
     def _show_error(self, message: str):
-        """Mostrar error en la UI."""
-        self.status_label.configure(text=f"Error: {message}", text_color="red")
-        self.progress_bar.set(0)
+        self.sidebar_status.set_status(f"Error: {message}", "error")
+        # También en status bar principal si existe
+        logging.getLogger(__name__).error(message)
 
+    # ─── Cierre Coordinado ───
     def on_closing(self):
-        """Manejar cierre de ventana."""
+        self._closing = True
+        # Señal de cancelación cooperativa para workers (Grupo 5)
+        cancel_event = self.__dict__.get('_shutdown_cancel_event')
+        if cancel_event is not None:
+            cancel_event.set()
+        if self._shutdown_deadline is None:
+            self._shutdown_deadline = time.monotonic() + self._SHUTDOWN_TIMEOUT_S
+        if self._maintenance_running:
+            self._shutdown_pending = True
+            self.sidebar_status.set_status("Finalizando operación...", "warning")
+            return
+        self._do_shutdown()
+
+    def _do_shutdown(self):
+        if self._shutdown_completed:
+            return
+        self._shutdown_started = True
+        try:
+            self._schedule_shutdown_retry_if_needed()
+        except Exception:
+            self._finalize_shutdown()
+
+    def _schedule_shutdown_retry_if_needed(self):
+        if self._shutdown_retry_pending:
+            return
+        if self._maintenance_thread is not None and self._maintenance_thread.is_alive():
+            if self._shutdown_deadline is not None and time.monotonic() >= self._shutdown_deadline:
+                self._abort_shutdown_timeout()
+                return
+            self._shutdown_retry_pending = True
+            try:
+                self.after(50, self._on_shutdown_retry)
+            except Exception as e:
+                self._shutdown_retry_pending = False
+                self._shutdown_retry_error = e
+                logging.getLogger(__name__).error("retry shutdown falló: %s", e)
+            return
+        self._finalize_shutdown()
+
+    def _on_shutdown_retry(self):
+        self._shutdown_retry_pending = False
+        try:
+            self._schedule_shutdown_retry_if_needed()
+        except Exception:
+            self._finalize_shutdown()
+
+    def _abort_shutdown_timeout(self):
+        """Grupo 5: timeout con cancelación cooperativa.
+        
+        Señala cancelación, espera un breve grace period y luego
+        fuerza el cierre sin llamar adapter.close() si el worker
+        no respondió a la señal de cancelación.
+        """
+        if self._shutdown_completed or self._shutdown_timed_out:
+            return
+        self._shutdown_timed_out = True
+        self._shutdown_completed = True
+        self._adapter_close_failed = True
+        self._adapter_close_error = TimeoutError(
+            "el worker no terminó antes del plazo de cierre")
+        # Grace period: el worker puede estar limpiando
+        try:
+            if self._maintenance_thread is not None and self._maintenance_thread.is_alive():
+                self._maintenance_thread.join(timeout=2.0)
+        except Exception:
+            pass
+        try:
+            self._show_error(
+                "Cierre abortado: el worker no terminó a tiempo; recursos no liberados.")
+        except Exception:
+            pass
+        try:
+            self.destroy()
+        except Exception as e:
+            logging.getLogger(__name__).error("destroy() tras timeout falló: %s", e)
+
+    def _finalize_shutdown(self):
+        if self._shutdown_completed:
+            return
+        # Esperar a que el worker termine (con timeout para no bloquear GUI)
+        if self._maintenance_thread is not None and self._maintenance_thread.is_alive():
+            try:
+                self._maintenance_thread.join(timeout=5.0)
+            except Exception:
+                pass
+            # Si sigue vivo tras el join, no cerrar adapter (evitar corrupción)
+            if self._maintenance_thread.is_alive():
+                try:
+                    self._schedule_shutdown_retry_if_needed()
+                except Exception as e:
+                    logging.getLogger(__name__).error("re-derivar shutdown falló: %s", e)
+                return
+
+        self._shutdown_completed = True
+        close_ok = True
         if self.adapter:
-            self.adapter.close()
-        self.destroy()
+            try:
+                self.adapter.close()
+            except Exception as e:
+                close_ok = False
+                self._adapter_close_failed = True
+                self._adapter_close_error = e
+                logging.getLogger(__name__).error("adapter.close() falló: %s", e)
+        if not close_ok:
+            try:
+                self.sidebar_status.set_status(
+                    "Error: No se pudieron liberar todos los recursos al cerrar.", "error")
+            except Exception:
+                pass
+        self._maintenance_thread = None
+        try:
+            self.destroy()
+        except Exception as e:
+            logging.getLogger(__name__).error("destroy() falló: %s", e)
 
 
 def main():
-    """Punto de entrada de la aplicación UI."""
-    ctk.set_appearance_mode("System")
+    ctk.set_appearance_mode("dark")
     ctk.set_default_color_theme("blue")
-
     app = MainWindow()
     app.protocol("WM_DELETE_WINDOW", app.on_closing)
     app.mainloop()

@@ -9,8 +9,15 @@ import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from .database import Repository
-from .models import OperationResult
+# Usar Repository del motor documental embebido
+import sys
+from pathlib import Path
+VENDOR_PATH = Path(__file__).parent.parent.parent / "vendor" / "document_engine" / "src"
+if str(VENDOR_PATH) not in sys.path:
+    sys.path.insert(0, str(VENDOR_PATH))
+
+from documental.database import Repository
+from documental.models import OperationResult
 
 logger = logging.getLogger(__name__)
 
@@ -20,8 +27,13 @@ class CredentialService:
 
     SERVICE_NAME = "TechCyanDesktop"
 
-    def __init__(self):
+    def __init__(self, settings_service=None):
         self._available = self._check_keyring()
+        self._settings_service = settings_service
+
+    def set_settings_service(self, settings_service):
+        """Inyectar SettingsService para acceso a configuración sin repo directo."""
+        self._settings_service = settings_service
 
     def _check_keyring(self) -> bool:
         """Verificar si keyring está disponible."""
@@ -94,6 +106,19 @@ class SettingsService:
     def set_collection_root(self, path: Path) -> bool:
         """Establecer la raíz de la colección."""
         return self.set_setting("collection_root", str(path))
+
+    # --- AI Provider Authorization (A9) ---
+    def is_ai_provider_authorized(self) -> bool:
+        """Verificar si el proveedor API tiene autorización explícita."""
+        return self.get_setting("ai_provider_authorized") == "true"
+
+    def set_ai_provider_authorized(self, authorized: bool) -> bool:
+        """Establecer autorización explícita del proveedor API."""
+        return self.set_setting("ai_provider_authorized", "true" if authorized else "false")
+
+    def revoke_ai_provider_authorization(self) -> bool:
+        """Revocar autorización del proveedor API."""
+        return self.set_setting("ai_provider_authorized", "false")
 
     # --- Provider Management ---
     def get_all_providers(self) -> List[Dict[str, Any]]:

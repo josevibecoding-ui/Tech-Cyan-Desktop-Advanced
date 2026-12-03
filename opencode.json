@@ -1,5 +1,8 @@
 {
   "$schema": "https://opencode.ai/config.json",
+
+  "default_agent": "orchestrator",
+
   "watcher": {
     "ignore": [
       "**/.venv/**",
@@ -12,7 +15,16 @@
       "**/vendor/**"
     ]
   },
+
   "plugins": [
     "@dietrichgebert/ponytail"
-  ]
+  ],
+
+  "compaction": {
+    "auto": true,
+    "keep": {
+      "tokens": 12000
+    },
+    "buffer": "15%"
+  }
 }

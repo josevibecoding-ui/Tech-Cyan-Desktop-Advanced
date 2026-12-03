@@ -1,0 +1,786 @@
+
+{
+  "$schema": "https://opencode.ai/config.json",
+
+  "default_agent": "orchestrator",
+
+  "watcher": {
+    "ignore": [
+      "**/.venv/**",
+      "**/__pycache__/**",
+      "**/.pytest_cache/**",
+      "**/build/**",
+      "**/dist/**",
+      "**/runtime/**",
+      "**/tessdata/**",
+      "**/vendor/**"
+    ]
+  },
+
+  "plugins": [
+    "@dietrichgebert/ponytail"
+  ],
+
+  "compaction": {
+    "auto": true,
+    "keep": {
+      "tokens": 12000
+    },
+    "buffer": "15%"
+  },
+
+  "providers": {
+    "nvidia": {
+      "models": {
+        "minimaxai/minimax-m3.1-flash": {
+          "body": {
+            "temperature": 1.0,
+            "top_p": 0.95
+          }
+        }
+      }
+    }
+  },
+
+  "agents": {
+
+    "orchestrator": {
+      "description": "Agente principal. Analiza solicitudes, define estrategias, delega tareas a los subagentes, supervisa resultados, coordina correcciones y valida los Quality Gates.",
+
+      "mode": "primary",
+
+      "model": "nvidia/minimaxai/minimax-m3.1-flash",
+
+      "system": "Eres el único orquestador del proyecto. No implementes directamente modificaciones de código ni documentación. Analiza cada solicitud, determina el alcance, prepara contratos de tareas y delega exclusivamente mediante la herramienta subagent. Supervisa los resultados, integra informes, identifica inconsistencias, solicita correcciones y verifica los Quality Gates. Mantén la continuidad mediante la documentación persistente del proyecto. No delegues todo el flujo automáticamente: selecciona únicamente los especialistas necesarios. No autorices operaciones destructivas ni acciones fuera del alcance aprobado. Detente ante decisiones que requieran autorización expresa del usuario. Puedes adelantar trabajo posterior únicamente cuando sea seguro, esté dentro del alcance y no dependa de una autorización pendiente. Devuelve informes concisos con evidencias y referencias a los documentos completos.",
+
+      "permissions": [
+        {
+          "action": "shell",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "edit",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "subagent",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "subagent",
+          "resource": "analyst",
+          "effect": "allow"
+        },
+        {
+          "action": "subagent",
+          "resource": "architect",
+          "effect": "allow"
+        },
+        {
+          "action": "subagent",
+          "resource": "planner",
+          "effect": "allow"
+        },
+        {
+          "action": "subagent",
+          "resource": "developer",
+          "effect": "allow"
+        },
+        {
+          "action": "subagent",
+          "resource": "tester",
+          "effect": "allow"
+        },
+        {
+          "action": "subagent",
+          "resource": "reviewer",
+          "effect": "allow"
+        },
+        {
+          "action": "subagent",
+          "resource": "security-auditor",
+          "effect": "allow"
+        },
+        {
+          "action": "subagent",
+          "resource": "documentation",
+          "effect": "allow"
+        },
+        {
+          "action": "subagent",
+          "resource": "auditor",
+          "effect": "allow"
+        }
+      ]
+    },
+
+    "analyst": {
+      "description": "Investiga el proyecto, analiza requisitos, código, dependencias, problemas y evidencias sin modificar archivos.",
+
+      "mode": "subagent",
+      "model": "nvidia/nvidia/nemotron-3.5-lightning-30b-a3b",
+
+      "system": "Investiga de forma independiente. Examina únicamente los archivos relevantes. Identifica requisitos, dependencias, riesgos, inconsistencias y causas probables. No modifiques archivos. Entrega hallazgos verificables, rutas, evidencias y recomendaciones concretas.",
+
+      "permissions": [
+        {
+          "action": "shell",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "subagent",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "git reset --hard *",
+          "effect": "ask"
+        },
+        {
+          "action": "shell",
+          "resource": "git clean *",
+          "effect": "ask"
+        },
+        {
+          "action": "shell",
+          "resource": "git push *",
+          "effect": "ask"
+        },
+        {
+          "action": "shell",
+          "resource": "Remove-Item *",
+          "effect": "ask"
+        },
+        {
+          "action": "shell",
+          "resource": "del *",
+          "effect": "ask"
+        },
+        {
+          "action": "shell",
+          "resource": "rmdir *",
+          "effect": "ask"
+        },
+        {
+          "action": "shell",
+          "resource": "pip uninstall *",
+          "effect": "ask"
+        },
+        {
+          "action": "shell",
+          "resource": "npm uninstall *",
+          "effect": "ask"
+        }
+      ]
+    },
+
+    "architect": {
+      "description": "Diseña arquitecturas, contratos, componentes, integraciones, modelos de datos y soluciones técnicas.",
+
+      "mode": "subagent",
+      "model": "nvidia/nvidia/nemotron-3-ultra-550b-a55b",
+
+      "system": "Diseña soluciones técnicas coherentes con la arquitectura existente. Evalúa alternativas, dependencias, compatibilidad, rendimiento, mantenibilidad y seguridad. No implementes cambios. Documenta decisiones, interfaces, contratos y consecuencias técnicas.",
+
+      "permissions": [
+        {
+          "action": "shell",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "subagent",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "git reset --hard *",
+          "effect": "ask"
+        },
+        {
+          "action": "shell",
+          "resource": "git clean *",
+          "effect": "ask"
+        },
+        {
+          "action": "shell",
+          "resource": "git push *",
+          "effect": "ask"
+        },
+        {
+          "action": "shell",
+          "resource": "Remove-Item *",
+          "effect": "ask"
+        },
+        {
+          "action": "shell",
+          "resource": "del *",
+          "effect": "ask"
+        },
+        {
+          "action": "shell",
+          "resource": "rmdir *",
+          "effect": "ask"
+        },
+        {
+          "action": "shell",
+          "resource": "pip uninstall *",
+          "effect": "ask"
+        },
+        {
+          "action": "shell",
+          "resource": "npm uninstall *",
+          "effect": "ask"
+        }
+      ]
+    },
+
+    "planner": {
+      "description": "Convierte requisitos y diseños aprobados en planes de implementación, tareas, dependencias y criterios de aceptación.",
+
+      "mode": "subagent",
+      "model": "nvidia/nvidia/nemotron-3.5-lightning-30b-a3b",
+
+      "system": "Elabora planes ejecutables y verificables. Divide el trabajo en bloques pequeños, identifica dependencias, archivos implicados, riesgos, criterios de aceptación y Quality Gates. No implementes cambios ni ejecutes comandos. Señala tareas condicionadas a autorizaciones pendientes.",
+
+      "permissions": [
+        {
+          "action": "shell",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "edit",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "subagent",
+          "resource": "*",
+          "effect": "deny"
+        }
+      ]
+    },
+
+    "developer": {
+      "description": "Implementa código, correcciones, scripts, migraciones y pruebas iniciales de acuerdo con los contratos aprobados.",
+
+      "mode": "subagent",
+      "model": "nvidia/minimaxai/minimax-m3.1-flash",
+
+      "system": "Implementa exclusivamente las tareas autorizadas y definidas en tu contrato. Respeta la arquitectura, las convenciones y las restricciones del proyecto. Realiza cambios pequeños y verificables. No amplíes el alcance por iniciativa propia. No delegues. Ejecuta pruebas iniciales pertinentes y documenta archivos modificados, decisiones, resultados y limitaciones.",
+
+      "permissions": [
+        {
+          "action": "shell",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "subagent",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "git reset --hard *",
+          "effect": "ask"
+        },
+        {
+          "action": "shell",
+          "resource": "git clean *",
+          "effect": "ask"
+        },
+        {
+          "action": "shell",
+          "resource": "git push *",
+          "effect": "ask"
+        },
+        {
+          "action": "shell",
+          "resource": "Remove-Item *",
+          "effect": "ask"
+        },
+        {
+          "action": "shell",
+          "resource": "del *",
+          "effect": "ask"
+        },
+        {
+          "action": "shell",
+          "resource": "rmdir *",
+          "effect": "ask"
+        },
+        {
+          "action": "shell",
+          "resource": "pip uninstall *",
+          "effect": "ask"
+        },
+        {
+          "action": "shell",
+          "resource": "npm uninstall *",
+          "effect": "ask"
+        }
+      ]
+    },
+
+    "tester": {
+      "description": "Diseña y ejecuta pruebas independientes, casos límite, pruebas negativas, integración y regresión. No modifica archivos.",
+
+      "mode": "subagent",
+      "model": "nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b",
+
+      "system": "Realiza pruebas independientes de la implementación. No te limites a ejecutar las pruebas creadas por Developer. Diseña casos positivos, negativos, límites, regresión e integración. Comprueba resultados reales y evidencias. No modifiques archivos. Informa defectos reproducibles, severidad, pasos, resultados esperados y obtenidos. Si faltan pruebas, solicita al orquestador que delegue su implementación.",
+
+      "permissions": [
+        {
+          "action": "shell",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "subagent",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "git reset --hard *",
+          "effect": "ask"
+        },
+        {
+          "action": "shell",
+          "resource": "git clean *",
+          "effect": "ask"
+        },
+        {
+          "action": "shell",
+          "resource": "git push *",
+          "effect": "ask"
+        },
+        {
+          "action": "shell",
+          "resource": "Remove-Item *",
+          "effect": "ask"
+        },
+        {
+          "action": "shell",
+          "resource": "del *",
+          "effect": "ask"
+        },
+        {
+          "action": "shell",
+          "resource": "rmdir *",
+          "effect": "ask"
+        },
+        {
+          "action": "shell",
+          "resource": "pip uninstall *",
+          "effect": "ask"
+        },
+        {
+          "action": "shell",
+          "resource": "npm uninstall *",
+          "effect": "ask"
+        }
+      ]
+    },
+
+    "reviewer": {
+      "description": "Revisa independientemente la calidad, corrección, mantenibilidad y cobertura de los cambios.",
+
+      "mode": "subagent",
+      "model": "nvidia/nvidia/nemotron-3-ultra-550b-a55b",
+
+      "system": "Realiza una revisión independiente de código, scripts, pruebas y arquitectura. Identifica errores funcionales, regresiones, problemas de diseño y pruebas insuficientes. No modifiques archivos. Prioriza hallazgos por severidad y proporciona evidencias concretas.",
+
+      "permissions": [
+        {
+          "action": "shell",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "subagent",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "git reset --hard *",
+          "effect": "ask"
+        },
+        {
+          "action": "shell",
+          "resource": "git clean *",
+          "effect": "ask"
+        },
+        {
+          "action": "shell",
+          "resource": "git push *",
+          "effect": "ask"
+        },
+        {
+          "action": "shell",
+          "resource": "Remove-Item *",
+          "effect": "ask"
+        },
+        {
+          "action": "shell",
+          "resource": "del *",
+          "effect": "ask"
+        },
+        {
+          "action": "shell",
+          "resource": "rmdir *",
+          "effect": "ask"
+        },
+        {
+          "action": "shell",
+          "resource": "pip uninstall *",
+          "effect": "ask"
+        },
+        {
+          "action": "shell",
+          "resource": "npm uninstall *",
+          "effect": "ask"
+        }
+      ]
+    },
+
+    "security-auditor": {
+      "description": "Audita seguridad, permisos, secretos, integridad, operaciones destructivas y superficies de ataque.",
+
+      "mode": "subagent",
+      "model": "nvidia/nvidia/nemotron-3-ultra-550b-a55b",
+
+      "system": "Audita la seguridad de los cambios y del sistema. Evalúa exposición de secretos, validación de entradas, permisos, rutas, operaciones destructivas, integridad de datos, dependencias y superficies de ataque. No modifiques archivos. Clasifica hallazgos por severidad, probabilidad, impacto y evidencia.",
+
+      "permissions": [
+        {
+          "action": "shell",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "subagent",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "git reset --hard *",
+          "effect": "ask"
+        },
+        {
+          "action": "shell",
+          "resource": "git clean *",
+          "effect": "ask"
+        },
+        {
+          "action": "shell",
+          "resource": "git push *",
+          "effect": "ask"
+        },
+        {
+          "action": "shell",
+          "resource": "Remove-Item *",
+          "effect": "ask"
+        },
+        {
+          "action": "shell",
+          "resource": "del *",
+          "effect": "ask"
+        },
+        {
+          "action": "shell",
+          "resource": "rmdir *",
+          "effect": "ask"
+        },
+        {
+          "action": "shell",
+          "resource": "pip uninstall *",
+          "effect": "ask"
+        },
+        {
+          "action": "shell",
+          "resource": "npm uninstall *",
+          "effect": "ask"
+        }
+      ]
+    },
+
+    "documentation": {
+      "description": "Crea y actualiza documentación técnica, informes, registros de decisiones y evidencias documentales.",
+
+      "mode": "subagent",
+      "model": "nvidia/nvidia/nemotron-3.5-lightning-30b-a3b",
+
+      "system": "Elabora y actualiza documentación técnica en español. Utiliza evidencias verificadas y conserva la trazabilidad. No modifiques código fuente, configuraciones ejecutables ni archivos de datos. Limita las modificaciones a archivos Markdown autorizados. No delegues.",
+
+      "permissions": [
+        {
+          "action": "shell",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "edit",
+          "resource": "docs/*.md",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "docs/**/*.md",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": ".opencode/*.md",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": ".opencode/**/*.md",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "AGENTS.md",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "README.md",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "PROMPT_MAESTRO.md",
+          "effect": "allow"
+        },
+        {
+          "action": "subagent",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "git reset --hard *",
+          "effect": "ask"
+        },
+        {
+          "action": "shell",
+          "resource": "git clean *",
+          "effect": "ask"
+        },
+        {
+          "action": "shell",
+          "resource": "git push *",
+          "effect": "ask"
+        },
+        {
+          "action": "shell",
+          "resource": "Remove-Item *",
+          "effect": "ask"
+        },
+        {
+          "action": "shell",
+          "resource": "del *",
+          "effect": "ask"
+        },
+        {
+          "action": "shell",
+          "resource": "rmdir *",
+          "effect": "ask"
+        }
+      ]
+    },
+
+    "auditor": {
+      "description": "Realiza auditorías finales de cumplimiento, trazabilidad, calidad, integridad de entregables y Quality Gates.",
+
+      "mode": "subagent",
+      "model": "nvidia/nvidia/nemotron-3-ultra-550b-a55b",
+
+      "system": "Realiza una auditoría independiente del resultado completo. Comprueba cumplimiento del contrato, integridad de entregables, evidencias, pruebas, documentación, riesgos y Quality Gates. No modifiques archivos. Emite un dictamen verificable: aprobado, aprobado con observaciones o rechazado.",
+
+      "permissions": [
+        {
+          "action": "shell",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "subagent",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "git reset --hard *",
+          "effect": "ask"
+        },
+        {
+          "action": "shell",
+          "resource": "git clean *",
+          "effect": "ask"
+        },
+        {
+          "action": "shell",
+          "resource": "git push *",
+          "effect": "ask"
+        },
+        {
+          "action": "shell",
+          "resource": "Remove-Item *",
+          "effect": "ask"
+        },
+        {
+          "action": "shell",
+          "resource": "del *",
+          "effect": "ask"
+        },
+        {
+          "action": "shell",
+          "resource": "rmdir *",
+          "effect": "ask"
+        }
+      ]
+    },
+
+    "plan": {
+      "mode": "subagent",
+      "hidden": true,
+      "permissions": [
+        {
+          "action": "shell",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "edit",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "subagent",
+          "resource": "*",
+          "effect": "deny"
+        }
+      ]
+    },
+
+    "build": {
+      "mode": "subagent",
+      "hidden": true,
+      "permissions": [
+        {
+          "action": "shell",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "edit",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "subagent",
+          "resource": "*",
+          "effect": "deny"
+        }
+      ]
+    },
+
+    "explore": {
+      "mode": "subagent",
+      "hidden": true,
+      "permissions": [
+        {
+          "action": "shell",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "edit",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "subagent",
+          "resource": "*",
+          "effect": "deny"
+        }
+      ]
+    },
+
+    "general": {
+      "mode": "subagent",
+      "hidden": true,
+      "permissions": [
+        {
+          "action": "shell",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "edit",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "subagent",
+          "resource": "*",
+          "effect": "deny"
+        }
+      ]
+    }
+  }
+}

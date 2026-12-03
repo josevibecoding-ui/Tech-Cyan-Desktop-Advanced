@@ -165,12 +165,33 @@ class APIProvider(Provider):
         return content or ""
 
 
-def get_provider(mode: Optional[str] = None) -> Provider:
-    """Fabrica el proveedor según configuración (por defecto: mock)."""
+def is_api_authorized() -> bool:
+    """Autorización explícita y fail-closed para proveedores externos.
+
+    La sola existencia de una clave no basta si está vacía o no es texto;
+    cualquier error se interpreta como "no autorizado". La clave nunca se
+    incluye en el resultado ni en mensajes.
+    """
+    try:
+        key = os.getenv("TCDA_AI_API_KEY")
+        return isinstance(key, str) and bool(key.strip())
+    except Exception:
+        return False
+
+
+def get_provider(mode: Optional[str] = None, *, api_authorized: bool = False) -> Provider:
+    """Fabrica el proveedor según configuración (por defecto: mock).
+
+    API exige `api_authorized=True` explícito: sin él no se construye el
+    proveedor, por lo que no hay effects externos ni inicialización.
+    """
     mode = (mode or os.getenv("TCDA_AI_PROVIDER", "mock")).strip().lower()
     if mode == "mock":
         return MockProvider()
     if mode == "api":
+        if api_authorized is not True or not is_api_authorized():
+            raise ProviderError(
+                "Proveedor API no autorizado: se requiere confirmación explícita.")
         return APIProvider()
     raise ProviderError(f"Proveedor desconocido: {mode!r} (use mock o api)")
 

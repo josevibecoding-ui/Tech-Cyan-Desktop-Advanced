@@ -369,9 +369,11 @@ def cmd_ask(args) -> OperationResult:
         # En modo API con --yes, enviamos fragmentos (handled por run_query internamente)
         pass
     
+    api_authorized = (mode == "api" and args.yes)
     r = run_query(q, provider_mode=mode,
                   evidence_limit=args.evidence,
-                  evidence_items=args.limit)
+                  evidence_items=args.limit,
+                  api_authorized=api_authorized)
     
     # Formatear respuesta usando render_answer internamente o construir DTO
     answer_text = render_answer(r) if render_answer else (r.answer or "")

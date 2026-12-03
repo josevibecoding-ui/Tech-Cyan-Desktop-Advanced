@@ -107,7 +107,8 @@ def search_evidence(repo: Repository, question: str,
 
 def run_query(question: str, repo: Repository,
               provider_mode: Optional[str] = None,
-              evidence_limit: int = 12, evidence_items: int = 8) -> QueryResult:
+              evidence_limit: int = 12, evidence_items: int = 8,
+              *, api_authorized: bool = False) -> QueryResult:
     """Ejecuta una consulta completa con evidencia y cita verificada.
 
     Args:
@@ -123,6 +124,16 @@ def run_query(question: str, repo: Repository,
         result.error = "Pregunta vacía."
         return result
 
+    # A9 (fail-closed): antes de leer evidencia, construir proveedor o
+    # comunicar con el exterior. Sin autorización explícita no hay fallback.
+    try:
+        mode = (provider_mode or "mock").strip().lower()
+    except Exception:
+        mode = ""
+    if mode == "api" and api_authorized is not True:
+        result.error = "Modo API no autorizado: se requiere confirmación explícita."
+        return result
+
     # repo es obligatorio en producción
         # 1-4: búsqueda y evidencia (nunca se abre la carpeta fuente)
         rows = search_evidence(repo, q, evidence_limit)
@@ -135,7 +146,7 @@ def run_query(question: str, repo: Repository,
 
         # 5-6: proveedor (mock por defecto, sin red)
         try:
-            provider: Provider = get_provider(provider_mode)
+            provider: Provider = get_provider(provider_mode, api_authorized=api_authorized)
         except ProviderError as e:
             result.error = str(e)
             return result
