@@ -56,20 +56,45 @@ class Repository:
                     "Use create_if_missing=True para inicialización explícita."
                 )
             
+            # Ensure database directory exists (critical for frozen mode)
+            self.db_path.parent.mkdir(parents=True, exist_ok=True)
+            
             # F2-04: busy_timeout 30s para contención
             self.conn = sqlite3.connect(str(self.db_path), check_same_thread=False, timeout=30.0)
             self.conn.execute("PRAGMA foreign_keys=ON")
             self.conn.execute("PRAGMA journal_mode=WAL")
             self.conn.execute("PRAGMA synchronous=NORMAL")
             
-            if not db_exists and create_if_missing:
+            # Check if tables exist (database initialized)
+            tables_exist = self._tables_exist()
+            
+            if not tables_exist and create_if_missing:
                 self._create_tables()
                 logger.info(f"BD inicializada explícitamente: {self.db_path}")
+            elif not tables_exist and not create_if_missing:
+                # Database file exists but not initialized
+                raise InitializationError(
+                    f"Base de datos existe pero no está inicializada: {self.db_path}. "
+                    "Use create_if_missing=True para inicializar."
+                )
             else:
                 logger.info(f"DB abierta: {self.db_path}")
         except Exception as e:
             logger.error(f"Error DB: {e}")
             raise
+    def _tables_exist(self) -> bool:
+        """Verificar si las tablas principales existen."""
+        try:
+            cur = self.conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name IN "
+                "('documents', 'pages', 'provider_profiles', 'settings', 'meta')"
+            )
+            tables = [row[0] for row in cur.fetchall()]
+            # Consider initialized if at least documents and pages exist
+            return 'documents' in tables and 'pages' in tables
+        except Exception:
+            return False
+
     def _create_tables(self):
         with self._lock:
             self.conn.executescript("""
@@ -147,6 +172,14 @@ class Repository:
                         self.conn.execute(f"ALTER TABLE pages ADD COLUMN {col} TEXT")
             except Exception as e:
                 logger.warning(f"Error migrando columnas OCR: {e}")
+
+            # Migración: columna authorized en provider_profiles
+            try:
+                cols = [r[1] for r in self.conn.execute("PRAGMA table_info(provider_profiles)")]
+                if "authorized" not in cols:
+                    self.conn.execute("ALTER TABLE provider_profiles ADD COLUMN authorized INTEGER DEFAULT 0")
+            except Exception as e:
+                logger.warning(f"Error migrando columna authorized: {e}")
             # Crear índice FTS5 (tabla independiente, sin content=)
             # Solo crear si no existe; no borrar datos existentes
             try:
@@ -470,7 +503,7 @@ class Repository:
         c = conn if conn is not None else self.conn
         """Obtener todos los perfiles de proveedores."""
         with self._lock:
-            cur = c.execute("SELECT id, name, base_url, model, created_at, updated_at FROM provider_profiles")
+            cur = c.execute("SELECT id, name, base_url, model, created_at, updated_at, authorized FROM provider_profiles")
             cols = [d[0] for d in cur.description]
             return [dict(zip(cols, row)) for row in cur.fetchall()]
 
@@ -478,7 +511,7 @@ class Repository:
         c = conn if conn is not None else self.conn
         """Obtener un proveedor por ID."""
         with self._lock:
-            cur = c.execute("SELECT id, name, base_url, model, created_at, updated_at FROM provider_profiles WHERE id=?", (provider_id,))
+            cur = c.execute("SELECT id, name, base_url, model, created_at, updated_at, authorized FROM provider_profiles WHERE id=?", (provider_id,))
             row = cur.fetchone()
             if row is None:
                 return None

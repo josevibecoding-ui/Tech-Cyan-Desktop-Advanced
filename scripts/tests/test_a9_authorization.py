@@ -69,7 +69,7 @@ def test_run_query_blocks_without_authorization():
     with tempfile.NamedTemporaryFile(suffix=".db", delete=False) as f:
         db_path = f.name
     try:
-        repo = Repository(db_path)
+        repo = Repository(db_path, create_if_missing=True)
         result = run_query("test", repo, provider_mode="api", api_authorized=False)
         assert result.error is not None
         assert "no autorizado" in result.error.lower()
@@ -94,7 +94,7 @@ def test_adapter_is_api_authorized_conflates_key_with_auth():
         mock_cred = MagicMock()
         mock_cred.get_api_key.return_value = "fake-key-from-credential-manager"
         
-        adapter = DocumentEngineAdapter(db_path=db_path, credential_service=mock_cred)
+        adapter = DocumentEngineAdapter(db_path=db_path, create_if_missing=True, credential_service=mock_cred)
         
         # PROBLEMA: _is_api_authorized retorna True solo por tener key en credential service
         # No hay un estado de autorización explícito separado
@@ -111,6 +111,7 @@ def test_adapter_is_api_authorized_conflates_key_with_auth():
     finally:
         import os
         try:
+            adapter.close()
             os.unlink(db_path)
         except:
             pass
@@ -130,7 +131,7 @@ def test_adapter_authorization_revocation():
         mock_cred = MagicMock()
         mock_cred.get_api_key.return_value = "fake-key"
         
-        adapter = DocumentEngineAdapter(db_path=db_path, credential_service=mock_cred)
+        adapter = DocumentEngineAdapter(db_path=db_path, create_if_missing=True, credential_service=mock_cred)
         
         # No hay método para revocar autorización
         # No hay setting explícito de autorización
@@ -148,6 +149,7 @@ def test_adapter_authorization_revocation():
     finally:
         import os
         try:
+            adapter.close()
             os.unlink(db_path)
         except:
             pass

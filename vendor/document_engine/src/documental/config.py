@@ -297,11 +297,12 @@ class TCDAConfig:
         return path is not None and path.is_dir()
 
     def ensure_directories(self) -> None:
-        """Crear directorios derivados solo si WORKSPACE_ROOT está configurado.
+        """Crear directorios derivados si WORKSPACE_ROOT está configurado o en modo frozen.
 
-        Si no, no hay nada que crear (el usuario debe proveer la estructura).
+        En modo frozen (PyInstaller), crear directorios junto al ejecutable.
         """
-        if self._workspace_root is None:
+        # En modo frozen, crear directorios aunque no haya WORKSPACE_ROOT
+        if self._workspace_root is None and not getattr(sys, 'frozen', False):
             return
         for p in [self._database_path, self._extracted_dir, self._logs_dir, self._reports_dir]:
             if p is not None:

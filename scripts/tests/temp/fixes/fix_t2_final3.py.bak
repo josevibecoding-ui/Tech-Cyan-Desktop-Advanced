@@ -1,0 +1,21 @@
+with open('scripts/tests/test_ra01_ra02_deterministic.py', 'r', encoding='utf-8') as f:
+    content = f.read()
+
+# Find the position after the inner finally block
+idx = content.find('        finally:\n            pass\n')
+if idx >= 0:
+    # Find the next function
+    next_func = content.find('def test_ra01_recover_post_commit_fail_restoration_fail_keeps_backup:', idx)
+    if next_func >= 0:
+        print(f'Found inner finally at {idx}, next function at {next_func}')
+        # Insert except/finally for outer try before the next function
+        insert_pos = next_func
+        new_content = content[:insert_pos] + '        except Exception as e:\n            # Cleanup en caso de error inesperado\n            cleanup_adapter(adapter, db_path)\n            raise\n        finally:\n            pass\n\n' + content[insert_pos:]
+        
+        with open('scripts/tests/test_ra01_ra02_deterministic.py', 'w', encoding='utf-8') as f:
+            f.write(new_content)
+        print('SUCCESS: Added except/finally for outer try')
+    else:
+        print('Next function not found')
+else:
+    print('Inner finally not found')

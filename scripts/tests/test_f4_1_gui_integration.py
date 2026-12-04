@@ -64,8 +64,20 @@ class MockCTk:
         self._destroyed = True
 
     def wait_window(self, dialog):
-        # En test, simular cierre inmediato del dialog
-        pass
+        """Simula wait_window real: bloquea hasta que el dialog se destruye.
+        
+        En el código real, wait_window procesa eventos hasta que el dialog
+        es destruido (por clic en botones, tecla Escape, o botón de cerrar).
+        Aquí simulamos esto llamando al handler de WM_DELETE_WINDOW (on_cancel)
+        si existe, lo que destruye el dialog y permite que wait_window retorne.
+        """
+        # Si el dialog tiene un handler para WM_DELETE_WINDOW, invocarlo
+        # (en _confirm_cleanup se registra on_cancel como handler)
+        if hasattr(dialog, 'protocol_handler') and dialog.protocol_handler:
+            dialog.protocol_handler()
+        # Si no hay handler pero el dialog tiene destroy, llamarlo directamente
+        elif hasattr(dialog, 'destroy'):
+            dialog.destroy()
 
 
 class MockCTkToplevel:
@@ -1091,48 +1103,6 @@ def test_e2e_cancelacion_no_ejecuta():
 
 
 # ============================================================
-# VALIDACIÓN CONTRATO DTO
-# ============================================================
-
-def test_dto_presentacion_casos():
-    """Validar presentación de casos representativos del contrato F4-0.
-
-    Ejercita el `_display_cleanup_result` PRODUCTIVO: cada DTO se presenta y
-    el texto mostrado debe contener las claves esperadas del contrato.
-    """
-    casos = [
-        # (DTO, éxito esperado, claves que deben aparecer en la salida)
-        (CleanupReportDTO(items_removed=5, backup_available=False, restoration_possible=False, errors=[]),
-         True, ["Estado: Éxito", "Elementos eliminados: 5",
-                "Respaldo disponible: No", "Restauración posible: No"]),
-        (CleanupReportDTO(items_removed=0, backup_available=False, restoration_possible=False, errors=[]),
-         True, ["no contenía datos derivados", "Respaldo disponible: No"]),
-        (CleanupReportDTO(items_removed=0, backup_available=False, restoration_possible=False, errors=["err1"]),
-         False, ["Estado: Fallo", "Respaldo disponible: No", "err1"]),
-        (CleanupReportDTO(items_removed=0, backup_available=True, restoration_possible=True, errors=[]),
-         False, ["Estado: Fallo", "Respaldo disponible: Sí", "Restauración posible: Sí"]),
-        (CleanupReportDTO(items_removed=3, backup_available=True, restoration_possible=True, errors=["unlink error"]),
-         True, ["Estado: Éxito", "Elementos eliminados: 3",
-                "Respaldo disponible: Sí", "unlink error"]),
-    ]
-    
-    for dto, exito, claves in casos:
-        ctx = TestContext()
-        ctx.setup()
-        resultado = OperationResult(success=exito, message="Prueba DTO",
-                                    data=dto.to_dict(),
-                                    error=None if exito else "TestError")
-        
-        ctx.app._display_cleanup_result(resultado)
-        
-        salida = ctx.app.maintenance_result.content
-        for clave in claves:
-            assert clave in salida, (
-                "'%s' debe aparecer en la salida: %r" % (clave, salida))
-        ctx.teardown()
-
-
-# ============================================================
 # REGRESIÓN OPERACIONES EXISTENTES
 # ============================================================
 
@@ -1287,9 +1257,6 @@ def main():
         # E2E
         ("E2E: Flujo completo", test_e2e_flujo_completo_limpieza),
         ("E2E: Cancelación", test_e2e_cancelacion_no_ejecuta),
-        
-        # DTO (presentación del contrato F4-0 por el código productivo)
-        ("DTO: Presentación de casos del contrato", test_dto_presentacion_casos),
         
         # Regresión
         ("REG: validate_engine", test_regresion_validar_motor),

@@ -764,9 +764,9 @@ def test_v07_internal_restore_verification():
         calls = []
         original = ctx.adapter._verify_restored_database
 
-        def spy(db_path, expected_snapshot):
+        def spy(db_path, expected_snapshot, verify_hook=None):
             calls.append(str(db_path))
-            return original(db_path, expected_snapshot)
+            return original(db_path, expected_snapshot, verify_hook)
 
         with patched_attr(ctx.adapter, "_verify_restored_database", spy):
             with post_commit_uow_failure(ctx) as (obs, outcome):
@@ -833,7 +833,7 @@ def test_v09_restore_verification_failure():
             role = "principal" if is_repository_connection() else "auxiliar"
             created.append((target, conn, role))
 
-        def fail_verify(db_path, expected_snapshot):
+        def fail_verify(db_path, expected_snapshot, verify_hook=None):
             raise RuntimeError(RESTORE_VERIFY_INJECT)
 
         with patched_connect(on_open=on_open):

@@ -108,7 +108,9 @@ def search_evidence(repo: Repository, question: str,
 def run_query(question: str, repo: Repository,
               provider_mode: Optional[str] = None,
               evidence_limit: int = 12, evidence_items: int = 8,
-              *, api_authorized: bool = False) -> QueryResult:
+              *, api_authorized: bool = False,
+              credential_service: Optional[object] = None,
+              provider_id: str = "api") -> QueryResult:
     """Ejecuta una consulta completa con evidencia y cita verificada.
 
     Args:
@@ -117,6 +119,9 @@ def run_query(question: str, repo: Repository,
         provider_mode: "mock" | "api" | None (usa modo por defecto).
         evidence_limit: Límite de filas FTS5 a recuperar (default 12).
         evidence_items: Máximo de ítems de evidencia a construir (default 8).
+        api_authorized: Autorización explícita para modo API.
+        credential_service: Servicio de credenciales para leer API key de forma segura.
+        provider_id: ID del proveedor API (por defecto "api").
     """
     result = QueryResult(question=question, provider=provider_mode or "mock")
     q = (question or "").strip()
@@ -135,47 +140,49 @@ def run_query(question: str, repo: Repository,
         return result
 
     # repo es obligatorio en producción
-        # 1-4: búsqueda y evidencia (nunca se abre la carpeta fuente)
-        rows = search_evidence(repo, q, evidence_limit)
-        result.evidence = build_evidence(rows, max_items=evidence_items)
-        if not result.evidence:
-            result.answer = ("No se encontró evidencia suficiente en el índice "
-                             "para responder la pregunta.")
-            result.warnings.append("sin_evidencia")
-            return result
-
-        # 5-6: proveedor (mock por defecto, sin red)
-        try:
-            provider: Provider = get_provider(provider_mode, api_authorized=api_authorized)
-        except ProviderError as e:
-            result.error = str(e)
-            return result
-        result.provider = provider.name
-
-        if provider.name == "mock":
-            result.answer = provider.synthesize(q, result.evidence,
-                                                OUTPUT_INSTRUCTIONS)
-            # En mock no hay síntesis: se declaran citas solo informativas
-            result.citations = validate_citations(result.answer, result.evidence)
-            return result
-
-        # Aviso previo a proveedor externo lo emite la CLI antes de llamar;
-        # aquí solo se envían los fragmentos seleccionados.
-        try:
-            result.answer = provider.synthesize(q, result.evidence,
-                                                OUTPUT_INSTRUCTIONS)
-        except ProviderError as e:
-            result.error = str(e)
-            return result
-
-        # 7: verificar citas contra los IDs entregados
-        result.citations = validate_citations(result.answer, result.evidence)
-        if not result.citations.get("has_citations"):
-            result.warnings.append("sin_citas")
-        if result.citations.get("invalid"):
-            result.warnings.append(
-                "citas_invalidas:" + ",".join(result.citations["invalid"]))
+    # 1-4: búsqueda y evidencia (nunca se abre la carpeta fuente)
+    rows = search_evidence(repo, q, evidence_limit)
+    result.evidence = build_evidence(rows, max_items=evidence_items)
+    if not result.evidence:
+        result.answer = ("No se encontró evidencia suficiente en el índice "
+                         "para responder la pregunta.")
+        result.warnings.append("sin_evidencia")
         return result
+
+    # 5-6: proveedor (mock por defecto, sin red)
+    try:
+        provider: Provider = get_provider(provider_mode, api_authorized=api_authorized,
+                                          credential_service=credential_service,
+                                          provider_id=provider_id)
+    except ProviderError as e:
+        result.error = str(e)
+        return result
+    result.provider = provider.name
+
+    if provider.name == "mock":
+        result.answer = provider.synthesize(q, result.evidence,
+                                            OUTPUT_INSTRUCTIONS)
+        # En mock no hay síntesis: se declaran citas solo informativas
+        result.citations = validate_citations(result.answer, result.evidence)
+        return result
+
+    # Aviso previo a proveedor externo lo emite la CLI antes de llamar;
+    # aquí solo se envían los fragmentos seleccionados.
+    try:
+        result.answer = provider.synthesize(q, result.evidence,
+                                            OUTPUT_INSTRUCTIONS)
+    except ProviderError as e:
+        result.error = str(e)
+        return result
+
+    # 7: verificar citas contra los IDs entregados
+    result.citations = validate_citations(result.answer, result.evidence)
+    if not result.citations.get("has_citations"):
+        result.warnings.append("sin_citas")
+    if result.citations.get("invalid"):
+        result.warnings.append(
+            "citas_invalidas:" + ",".join(result.citations["invalid"]))
+    return result
 
 
 def render_answer(result: QueryResult) -> str:

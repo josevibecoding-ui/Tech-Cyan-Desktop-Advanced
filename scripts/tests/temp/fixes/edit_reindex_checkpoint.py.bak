@@ -1,0 +1,53 @@
+with open('vendor/document_engine/src/documental/document_engine_adapter.py', 'r', encoding='utf-8') as f:
+    content = f.read()
+
+# Add checkpoint after Paso 1
+old1 = '''            # Paso 1: Reconstruir FTS5 (Unit of Work independiente)
+            fts_result = self.rebuild_search_index()
+            if not fts_result.success:
+                return fts_result
+
+            # Paso 2: OCR de páginas pendientes (Unit of Work independiente)'''
+new1 = '''            # Paso 1: Reconstruir FTS5 (Unit of Work independiente)
+            fts_result = self.rebuild_search_index()
+            if not fts_result.success:
+                return fts_result
+
+            # Checkpoint de cancelación cooperativa (RA-01)
+            if self._check_cancelled():
+                return OperationResult.error_result(
+                    "Reindexación cancelada por usuario tras rebuild FTS5",
+                    "CancelledError"
+                )
+
+            # Paso 2: OCR de páginas pendientes (Unit of Work independiente)'''
+
+# Add checkpoint after Paso 2
+old2 = '''            # Paso 2: OCR de páginas pendientes (Unit of Work independiente)
+            ocr_result = self.process_pending_ocr()
+
+            # Paso 3: Validar resultado (Unit of Work independiente)'''
+new2 = '''            # Paso 2: OCR de páginas pendientes (Unit of Work independiente)
+            ocr_result = self.process_pending_ocr()
+
+            # Checkpoint de cancelación cooperativa (RA-01)
+            if self._check_cancelled():
+                return OperationResult.error_result(
+                    "Reindexación cancelada por usuario tras OCR pendiente",
+                    "CancelledError"
+                )
+
+            # Paso 3: Validar resultado (Unit of Work independiente)'''
+
+if old1 in content and old2 in content:
+    content = content.replace(old1, new1)
+    content = content.replace(old2, new2)
+    with open('vendor/document_engine/src/documental/document_engine_adapter.py', 'w', encoding='utf-8') as f:
+        f.write(content)
+    print('OK: reindex_collection checkpoints added')
+else:
+    print('OLD NOT FOUND')
+    if old1 not in content:
+        print('  old1 missing')
+    if old2 not in content:
+        print('  old2 missing')

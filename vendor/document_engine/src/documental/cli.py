@@ -7,7 +7,7 @@ from pathlib import Path
 
 from .models import (OperationResult, JobState, EngineStatusDTO, DocumentDTO,
                      UpdateReportDTO, QueryResultDTO, OcrPageResultDTO, ValidationReportDTO)
-from .config import get_collection_source, get_workspace_root, ensure_directories, validate_collection_path
+from .config import get_collection_source, get_workspace_root, ensure_directories, validate_collection_path, get_config
 from .operations import update_collection
 
 
@@ -355,25 +355,26 @@ def cmd_ocr(args) -> OperationResult:
 def cmd_ask(args) -> OperationResult:
     """Consulta con evidencia e interpretación y retornar QueryResultDTO en OperationResult."""
     from .query import run_query, render_answer
+    from .database import Repository
     q = " ".join(args.question).strip()
     if not q:
         return OperationResult.error_result("Pregunta requerida.", str(InvalidQuestionError("Pregunta requerida.")))
-    mode = args.provider or get_ai_provider()
-    # Aviso obligatorio antes de transmitir contenido a un proveedor externo
-    if mode == "api" and not args.yes:
+    mode = args.provider or get_config().ai_provider
+    # A9: Autorización API explícita — --yes NO autoriza API, solo --api-authorized lo hace
+    api_authorized = (mode == "api" and args.api_authorized)
+    if mode == "api" and not api_authorized:
         return OperationResult.error_result(
-            "Modo API: confirme con --yes para enviar fragmentos al proveedor externo.",
-            "ProviderConfirmationError: modo API requiere --yes"
+            "Modo API requiere autorización explícita: use --api-authorized para confirmar el envío de fragmentos al proveedor externo.",
+            "ProviderConfirmationError: modo API requiere --api-authorized"
         )
-    if mode == "api" and args.yes:
-        # En modo API con --yes, enviamos fragmentos (handled por run_query internamente)
-        pass
-    
-    api_authorized = (mode == "api" and args.yes)
-    r = run_query(q, provider_mode=mode,
-                  evidence_limit=args.evidence,
-                  evidence_items=args.limit,
-                  api_authorized=api_authorized)
+    repo = Repository(create_if_missing=True)
+    try:
+        r = run_query(q, repo, provider_mode=mode,
+                      evidence_limit=args.evidence,
+                      evidence_items=args.limit,
+                      api_authorized=api_authorized)
+    finally:
+        repo.close()
     
     # Formatear respuesta usando render_answer internamente o construir DTO
     answer_text = render_answer(r) if render_answer else (r.answer or "")
@@ -533,7 +534,8 @@ def main():
                     help="Proveedor de síntesis (por defecto: TCDA_AI_PROVIDER o mock, sin red)")
     p8.add_argument("--limit", type=int, default=8, help="Máximo de evidencias (por defecto: 8)")
     p8.add_argument("--evidence", type=int, default=12, help="Máximo de resultados FTS5 a considerar")
-    p8.add_argument("--yes", action="store_true", help="Confirma el envío al proveedor externo (modo api)")
+    p8.add_argument("--yes", action="store_true", help="Confirma operaciones destructivas (no autoriza API)")
+    p8.add_argument("--api-authorized", action="store_true", help="Autoriza explícitamente el uso de proveedor API externo (requerido en modo api)")
     p8.set_defaults(func=cmd_ask)
     p9 = sub.add_parser("validate", help="Comprobar integridad del índice")
     p9.set_defaults(func=cmd_validate)
@@ -570,7 +572,7 @@ def main():
         raise
     except ProviderConfirmationError as e:
         print(f"Confirmación requerida: {e}")
-        print("Use --yes para confirmar la operación.")
+        print("Use --api-authorized para autorizar el proveedor API externo.")
         raise
     except ValidationError as e:
         print(f"Validación fallida: {e}")

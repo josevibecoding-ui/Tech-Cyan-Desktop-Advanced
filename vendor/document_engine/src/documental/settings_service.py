@@ -142,6 +142,62 @@ class SettingsService:
         except Exception:
             return False
 
+    # --- Authorization Management (A9) ---
+    def is_ai_provider_authorized(self, provider_id: str = "api") -> bool:
+        """Verificar si un proveedor tiene autorización explícita del usuario.
+        
+        La autorización es un estado separado de la disponibilidad de credenciales.
+        Requiere consentimiento explícito del usuario vía UI.
+        """
+        try:
+            provider = self.repo.get_provider(provider_id)
+            if provider is None:
+                return False
+            # La columna authorized es INTEGER (0/1) en SQLite
+            return bool(provider.get("authorized", 0))
+        except Exception:
+            return False
+
+    def set_ai_provider_authorized(self, provider_id: str = "api", authorized: bool = True) -> bool:
+        """Establecer autorización explícita para un proveedor.
+        
+        Args:
+            provider_id: ID del proveedor (por defecto "api")
+            authorized: True para autorizar, False para revocar
+            
+        Returns:
+            True si se actualizó correctamente
+        """
+        try:
+            # Verificar que el proveedor existe
+            provider = self.repo.get_provider(provider_id)
+            if provider is None:
+                logger.warning(f"Proveedor {provider_id} no existe, no se puede autorizar")
+                return False
+            
+            # Actualizar columna authorized
+            with self.repo._lock:
+                self.repo.conn.execute(
+                    "UPDATE provider_profiles SET authorized = ?, updated_at = datetime('now') WHERE id = ?",
+                    (1 if authorized else 0, provider_id)
+                )
+                self.repo.conn.commit()
+            return True
+        except Exception as e:
+            logger.error(f"Error estableciendo autorización para {provider_id}: {e}")
+            return False
+
+    def revoke_ai_provider_authorization(self, provider_id: str = "api") -> bool:
+        """Revocar autorización explícita de un proveedor.
+        
+        Args:
+            provider_id: ID del proveedor (por defecto "api")
+            
+        Returns:
+            True si se revocó correctamente
+        """
+        return self.set_ai_provider_authorized(provider_id, authorized=False)
+
 
 # Instancia global para compatibilidad
 _settings_service: Optional['SettingsService'] = None

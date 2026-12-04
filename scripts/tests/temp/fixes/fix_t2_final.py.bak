@@ -1,0 +1,25 @@
+with open('scripts/tests/test_ra01_ra02_deterministic.py', 'r', encoding='utf-8') as f:
+    content = f.read()
+
+# Find the position after the inner finally block
+idx = content.find('print("✓ T2 verificado: Rollback automático SQLite, snapshot original restaurado, sin recover()")')
+if idx >= 0:
+    # Find the blank line after the finally block
+    next_func = content.find('\ndef test_ra01_recover_post_commit_fail_restoration_fail_keeps_backup:', idx)
+    if next_func >= 0:
+        # Find the end of the inner finally block
+        inner_finally_end = content.find('\n        finally:\n            pass\n\n', idx)
+        if inner_finally_end >= 0:
+            # Insert except block for outer try before the blank line before next function
+            insert_pos = next_func
+            new_content = content[:insert_pos] + '        except Exception as e:\n            # Cleanup en caso de error inesperado\n            cleanup_adapter(adapter, db_path)\n            raise\n        finally:\n            pass\n\n' + content[insert_pos:]
+            
+            with open('scripts/tests/test_ra01_ra02_deterministic.py', 'w', encoding='utf-8') as f:
+                f.write(new_content)
+            print('SUCCESS: Added except/finally for outer try')
+        else:
+            print('Could not find inner finally end')
+    else:
+        print('Next function not found')
+else:
+    print('Print statement not found')

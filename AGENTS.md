@@ -85,6 +85,23 @@ sin nube/sync · sin embeddings.
 - Los scripts existentes que violen esta regla se reportan como deuda en
   `file-organizer check-status`, no se borran sin autorización.
 
+### Herramientas de test temporales (`scripts/tests/temp/`)
+- **Todo script/asset temporal de test** (debug, fix, analyze, check, structure_output) **debe vivir en `scripts/tests/temp/`** en su subdirectorio correspondiente:
+  - `scripts/tests/temp/analyze/` — scripts de análisis (`analyze_structure*.py`, extractores, etc.)
+  - `scripts/tests/temp/debug/` — scripts de depuración (`debug_*.py`, mocks, etc.)
+  - `scripts/tests/temp/fixes/` — scripts de corrección/parches (`fix_*.py`, `.patch`)
+  - `scripts/tests/temp/debug/` — scripts de verificación (`check_*.py`)
+  - `scripts/tests/temp/structure_output/` — salidas de diagnóstico (`structure_output*.txt`)
+- **No dejar** scripts/archivos sueltos en la raíz del proyecto ni en `scripts/`.
+- Al terminar la depuración, **mover a `.bak` o eliminar**; no commitear basura.
+- Ejecutar `pytest` desde raíz; los tests en `scripts/tests/temp/*` se ignoran si renombran a `.bak`.
+
+### Documentación de auditoría (`docs/audits/`)
+- **Todo informe de auditoría, reporte de validación, evidencia, matriz o log** **debe guardarse en `docs/audits/`**, nunca en la raíz del proyecto.
+- Archivos típicos: `*_AUDIT_REPORT.md`, `*_AUDIT_REPORT.md`, `*_REPORT.md`, `*_EVIDENCE.md`, `*_MATRIX.csv`, `*_INVENTORY.md`, `*_LOG.md`, `*_RECONCILIATION_REPORT.md`, `*_RECONCILIATION_REPORT.md`, `*_VERIFICATION_REPORT.md`, `*_CORRECTIONS.md`, `*_EVIDENCE.md`, `archive_integrity_audit.csv`, `B3_R1A_DESIGN_CORREGIDO.csv`, etc.
+- **No guardar** reportes de auditoría en la raíz del proyecto (`B3_*.md`, `*_REPORT.md`, `*_MATRIX.csv` en raíz = violación).
+- Los informes JUnit XML (`test_results.xml`) se guardan en raíz solo si se generan con `pytest --junitxml=test_results.xml` (única excepción).
+
 ### Tests
 - **No crear un test si ya existe cobertura equivalente** en `tests/` o en los
   10 casos críticos de `QUALITY_AND_TESTING.md`.
@@ -141,3 +158,22 @@ aunque Ponytail sugiera una solución mínima.
   decisiones tomadas, hallazgos de auditoría, rutas confirmadas, riesgos
   aceptados.
 - No guardar secretos, tokens ni rutas absolutas de usuario.
+
+## Protocolo ante errores de edición y calidad de código (`edit-recovery`)
+
+1. **Cuando `edit` falle con `Could not find oldString in ...` o cualquier otro error de coincidencia:**
+   - **Nunca** reintentes `edit` a ciegas.
+   - Llama de inmediato a `resolve_edit_error` pasando:
+     - `file_path`: ruta del archivo afectado.
+     - `error_message`: el mensaje de error exacto recibido.
+     - `failed_old_string`: el texto exacto que pasaste en `oldString`.
+   - Ejecuta `read` sobre el archivo en el rango de líneas detectado para confirmar el estado actual, espacios, saltos de línea e indentación exacta.
+   - Reintenta `edit` aplicando **únicamente** el cambio necesario con el texto exacto del archivo real, sin duplicar bloques ni dejar código suelto.
+
+2. **Cuando `edit` no esté disponible o falle por segunda vez consecutiva tras haber leído el archivo:**
+   - Prepara el contenido completo con los cambios puntuales.
+   - Ejecuta `validate_code_syntax` antes de guardar para verificar llaves, corchetes, paréntesis, comillas, directivas (Bash, PowerShell, Laravel Blade) y ausencia de código duplicado o suelto.
+   - Usa `write` para actualizar el archivo.
+
+3. **Auditoría final tras ediciones complejas:**
+   - Si modificaste o refactorizaste bloques extensos, ejecuta `audit_code_quality` sobre el archivo para confirmar que no quedaron funciones/bloques duplicados, variables o imports sin usar, ni código inalcanzable tras `return`/`throw`/`raise`.

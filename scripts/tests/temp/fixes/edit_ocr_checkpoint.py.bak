@@ -1,0 +1,21 @@
+with open('vendor/document_engine/src/documental/document_engine_adapter.py', 'r', encoding='utf-8') as f:
+    content = f.read()
+
+old = 'for p in pending:\n\n\n\n                    fp = Path(self.collection_root) / Path(p.get("relative_path", ""))'
+new = '''for p in pending:
+                    # Checkpoint de cancelación cooperativa (RA-01)
+                    if self._check_cancelled():
+                        return OperationResult.error_result(
+                            "OCR cancelado por usuario",
+                            "CancelledError"
+                        )
+
+                    fp = Path(self.collection_root) / Path(p.get("relative_path", ""))'''
+
+if old in content:
+    content = content.replace(old, new)
+    with open('vendor/document_engine/src/documental/document_engine_adapter.py', 'w', encoding='utf-8') as f:
+        f.write(content)
+    print('OK: process_pending_ocr checkpoint added')
+else:
+    print('OLD NOT FOUND')

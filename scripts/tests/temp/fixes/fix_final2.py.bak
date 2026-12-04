@@ -1,0 +1,34 @@
+import sys
+
+with open('scripts/tests/test_ra01_ra02_deterministic.py', 'r', encoding='utf-8') as f:
+    content = f.read()
+
+# Find the exact problematic section
+old_text = '''            # 3. Justificación: NO se invocó recover() aquí - fue rollback puro de SQLite
+            # recover() solo se invoca cuando la transacción HACE commit y luego falla la verificación post-commit
+            print("✓ T2 verificado: Rollback automático SQLite, snapshot original restaurado, sin recover()")
+            
+        finally:
+            pass
+        
+        
+def test_ra01_recover_post_commit_fail_restoration_fail_keeps_backup:'''
+
+new_text = '''            # 3. Justificación: NO se invocó recover() aquí - fue rollback puro de SQLite
+            # recover() solo se invoca cuando la transacción HACE commit y luego falla la verificación post-commit
+            print("✓ T2 verificado: Rollback automático SQLite, snapshot original restaurado, sin recover()")
+            
+        
+def test_ra01_recover_post_commit_fail_restoration_fail_keeps_backup:'''
+
+if old_text in content:
+    new_content = content.replace(old_text, new_text)
+    with open('scripts/tests/test_ra01_ra02_deterministic.py', 'w', encoding='utf-8') as f:
+        f.write(content)
+    print('SUCCESS: Fixed')
+else:
+    print('Old text not found')
+    # Show what's actually there
+    idx = content.find('def test_ra01_recover_post_commit_fail_restoration_fail_keeps_backup():')
+    if idx >= 0:
+        print(content[idx:idx+500])

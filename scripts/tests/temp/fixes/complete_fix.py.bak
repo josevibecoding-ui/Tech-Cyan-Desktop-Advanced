@@ -1,0 +1,111 @@
+with open('scripts/tests/test_ra01_ra02_deterministic.py', 'r', encoding='utf-8') as f:
+    content = f.read()
+
+# Find the function definition
+idx = content.find('def test_ra01_recover_post_commit_fail_restoration_fail_keeps_backup():')
+if idx < 0:
+    print("Function not found!")
+    exit(1)
+
+# Find the end of this function (next function or section)
+end = content.find('\n\n# ============================================================', idx)
+if end < 0:
+    end = content.find('\n\ndef test_b3r4_', idx)
+if end < 0:
+    end = len(content)
+
+print(f'Found at {idx} to {end}')
+
+old_text = content[idx:end]
+
+new_text = '''def test_ra01_recover_post_commit_fail_restoration_fail_keeps_backup():
+    """T3: Fallo post-COMMIT -> recover() invocado -> fallo verificación restauración -> backup preservado.
+    
+    Demuestra las tres etapas usando EXCLUSIVAMENTE el hook autorizado _test_verify_backup_hook:
+    1. POST-COMMIT: Fallo verificación post-commit (hook _test_verify_backup_hook falla integrity_check)
+    2. RECOVER: recover() invocado automáticamente tras fallo post-commit
+    3. RESTAURACIÓN: Fallo verificación de restauración (el mismo hook falla en restore) -> backup conservado
+    
+    Explicación de los 3 archivos .bak_cleanup_*:
+    - .bak_cleanup_*       : archivo principal del backup (copia SQLite completa)
+    - .bak_cleanup_*-shm   : archivo Shared Memory (WAL mode) - memoria compartida
+    - .bak_cleanup_*-wal   : archivo Write-Ahead Log (WAL mode) - log de escritura anticipada
+    Estos 3 archivos son necesarios para backup consistente en modo WAL de SQLite.
+    """
+    adapter, db_path = make_temp_db()
+    import glob
+    try:
+        repo = adapter.repo
+        with repo.unit_of_work() as conn:
+            conn.execute("""
+                INSERT INTO documents (document_id, relative_path, filename, content_sha256, file_size, modified_at, page_count, status)
+                VALUES ('doc1', 'test.pdf', 'test.pdf', 'abc123', 100, '2024-01-01', 1, 'indexed')
+            """)
+            conn.execute("""
+                INSERT INTO pages (page_id, document_id, page_number, text, extraction_method, quality_status)
+                VALUES ('doc1-p1', 'doc1', 1, 'texto original', 'digital', 'ok')
+            """)
+        
+        # Usar EXCLUSIVAMENTE el hook autorizado _test_verify_backup_hook
+        # Este hook se invoca en DOS momentos:
+        # 1. Verificación post-commit del backup (etapa 5)
+        # 2. Verificación de restauración dentro de recover() (si se activa recover)
+        
+        verification_stage = {"count": 0}
+        
+        def fail_verify_hook(backup_path):
+            """Hook que falla SIEMPRE en integrity_check, tanto en post-commit como en restore."""
+            # Este hook se usa para AMBAS verificaciones: post-commit Y restore
+            raise RuntimeError("Simulated integrity_check failure (post-commit AND restore)")
+        
+        result = adapter.clean_derived_data(_test_verify_backup_hook=fail_verify_hook)
+        
+        # Verificaciones T3:
+        # 1. POST-COMMIT: Fallo verificación post-commit (hook falla integrity_check en backup)
+        # 2. RECOVER: recover() invocado automáticamente (mensaje indica restauración)
+        assert result.success is False
+        assert "recover" in result.message.lower() or "restaur" in result.message.lower()
+        
+        # 3. RESTAURACIÓN: recover() falla en verificación de restauración (mismo hook falla)
+        # -> backup DEBE conservarse físicamente
+        backup_pattern = str(db_path.with_suffix('')) + '.bak_cleanup_*'
+        backup_files = glob.glob(backup_pattern)
+        assert len(backup_files) > 0, f"Backup debe conservarse tras fallo restauración, got: {backup_files}"
+        
+        # Verificar los 3 archivos .bak_cleanup_* individualmente
+        main_files = [f for f in backup_files if not f.endswith('-shm') and not f.endswith('-wal')]
+        shm_files = [f for f in backup_files if f.endswith('-shm')]
+        wal_files = [f for f in backup_files if f.endswith('-wal')]
+        
+        assert len(main_files) >= 1, f"Falta archivo principal .bak_cleanup_*, got: {backup_files}"
+        assert len(shm_files) >= 1, f"Falta -shm, got: {backup_files}"
+        assert len(wal_files) >= 1, f"Falta -wal, got: {backup_files}"
+        
+        print(f"✓ T3 verificado: 3 etapas demostradas, 3 archivos preservados: {backup_files}")
+        
+    finally:
+        cleanup_adapter(adapter, db_path)
+        # Limpiar backup si existe
+        for f in glob.glob(str(db_path.with_suffix('')) + ".bak_cleanup_*"):
+            try:
+                Path(f).unlink()
+            except:
+                pass
+
+'''
+
+old_text = content[content.find('def test_ra01_recover_post_commit_fail_restoration_fail_keeps_backup():') : content.find('\n\n# ============================================================', content.find('def test_ra01_recover_post_commit_fail_restoration_fail_keeps_backup:'))]
+
+if old_text in content:
+    new_content = content[:content.find('def test_ra01_recover_post_commit_fail_restoration_fail_keeps_backup():')] + new_text + content[content.find('\n\n# ============================================================', content.find('def test_ra01_recover_post_commit_fail_restoration_fail_keeps_backup:')):]
+    with open('scripts/tests/test_ra01_ra02_deterministic.py', 'w', encoding='utf-8') as f:
+        f.write(new_content)
+    print('SUCCESS: Test restored with proper indentation')
+else:
+    print('Old text not found exactly')
+    idx = content.find('def test_ra01_recover_post_commit_fail_restoration_fail_keeps_backup():')
+    if idx >= 0:
+        print('Found at', idx)
+        print(content[idx:idx+200])
+    else:
+        print('Function not found')

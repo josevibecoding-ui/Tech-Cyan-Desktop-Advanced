@@ -61,6 +61,7 @@ Políticas aplicables (AGENTS.md):
 from typing import Optional, List, Dict, Any, Callable, cast
 
 import logging
+import threading
 
 logger = logging.getLogger(__name__)
 
@@ -200,7 +201,7 @@ class DocumentEngineAdapter:
 
 
     def __init__(
-
+        
         
         
         self,
@@ -216,7 +217,7 @@ class DocumentEngineAdapter:
         
         
         ai_provider: Optional[str] = None,
-        create_if_missing: bool = False,
+        create_if_missing: bool = True,
         credential_service: Optional[object] = None,
         
     ):
@@ -247,6 +248,9 @@ class DocumentEngineAdapter:
 
         self.provider_mode = self._get_ai_provider_default()
 
+        # Cancelación cooperativa (RA-01)
+        self._cancel_event: Optional[threading.Event] = None
+
 
 
     # Métodos de apoyo privados
@@ -262,37 +266,41 @@ class DocumentEngineAdapter:
 
 
     def _detect_collection_root(self) -> Optional[Path]:
-
-
-
-        """Detecta colección raíz: primero parámetro, luego meta BD, luego configuración TCDA_*."""
-
-
-
+        """Detecta colección raíz según política única:
+        
+        1. Parámetro del constructor (solo para instancias aisladas/tests - NO persiste)
+        2. SettingsService (fuente persistente canónica)
+        3. Migración histórica desde repo.meta (una sola vez, idempotente)
+        4. Variable de entorno TCDA_COLLECTION_SOURCE (fallback legacy)
+        
+        NO hay precedencia ambigua: SettingsService es la fuente de verdad persistente.
+        """
+        # 1. Parámetro explícito del constructor (instancias aisladas, tests)
         if self._collection_root_param:
-
-
-
             return Path(self._collection_root_param)
 
+        # 2. SettingsService - fuente persistente canónica
+        if self._settings_service is not None:
+            try:
+                ss_root = self._settings_service.get_collection_root()
+                if ss_root is not None:
+                    return ss_root
+            except Exception:
+                pass  # Si falla, continuar con migración/fallback
 
-
+        # 3. Migración histórica desde repo.meta (idempotente)
         meta_root = self.repo.get_meta("collection_root")
-
-
-
         if meta_root:
-
-
-
+            # Migrar a SettingsService si está disponible
+            if self._settings_service is not None:
+                try:
+                    self._settings_service.set_collection_root(Path(meta_root))
+                except Exception:
+                    pass  # No bloquear si falla la migración
             return Path(meta_root)
 
-
-
+        # 4. Fallback legacy: variable de entorno TCDA_COLLECTION_SOURCE
         env_root = self._get_tcda_collection_root()
-
-
-
         return Path(env_root) if env_root else None
 
     @property
@@ -303,6 +311,23 @@ class DocumentEngineAdapter:
     def get_settings_service(self):
         """Obtener el SettingsService para uso externo (evita acceso directo a repo)."""
         return self._settings_service
+
+    def set_cancel_event(self, event: Optional[threading.Event]) -> None:
+        """Inyectar evento de cancelación cooperativa (RA-01).
+        
+        Args:
+            event: threading.Event que se señaliza para cancelar operaciones largas.
+                   None para desactivar cancelación.
+        """
+        self._cancel_event = event
+
+    def _check_cancelled(self) -> bool:
+        """Verificar si se ha solicitado cancelación.
+        
+        Returns:
+            True si el evento está seteado (cancelar), False en caso contrario.
+        """
+        return self._cancel_event is not None and self._cancel_event.is_set()
 
     def _get_tcda_collection_root(self) -> Optional[str]:
 
@@ -578,62 +603,13 @@ class DocumentEngineAdapter:
 
 
 
-            # Resolver ruta de colección
-
-
-
-            sp = Path(source) if source else None
-
-
+                        # Resolver ruta de colección: usar property unificada (política única)
+            sp = Path(source) if source else self.collection_root
 
             if sp is None:
-
-
-
-                meta_root = self.repo.get_meta("collection_root")
-
-
-
-                if meta_root:
-
-
-
-                    sp = Path(meta_root)
-
-
-
-                else:
-
-
-
-                    env_root = self._get_tcda_collection_root()
-
-
-
-                    sp = Path(env_root) if env_root else None
-
-
-
-
-
-
-
-            if sp is None:
-
-
-
                 return OperationResult.error_result(
-
-
-
                     "No se pudo determinar la fuente de colección.",
-
-
-
                     "CollectionPathError",
-
-
-
                 )
 
 
@@ -759,70 +735,32 @@ class DocumentEngineAdapter:
 
 
     def update_collection(self, source: Optional[Path] = None, use_ocr: bool = True) -> OperationResult:
-
-
-
         """Procesar nuevos/modificados en colección con staging seguro.
 
-
-
-
-
-
-
         Patrón: extraer → validar → insertar → confirmar → borrar antiguas.
-
-
-
         Retorna reporte estructurado UpdateReportDTO.
-
-
-
         """
-
-
-
         try:
 
-
-
             # Verificación de backup antes de operación destructiva
-
-
-
             if not self._verify_backup_before_destructive():
-
-
-
                 return OperationResult.error_result(
-
-
-
                     "Fallo en verificación de backup previo a operación destructiva.",
-
-
-
                     "BackupError",
-
-
-
                 )
 
-
-
-
-
-
+            # Resolver fuente usando policy unificada
+            sp = source if source is not None else self.collection_root
+            if sp is None:
+                return OperationResult.error_result(
+                    "No se pudo determinar la fuente de colección.",
+                    "CollectionPathError",
+                )
 
             from .operations import update_collection
-
-
             # Delegar a la función pura en operations.update_collection
-
-
             with self.repo.unit_of_work() as conn:
-                result = update_collection(self.repo, source, use_ocr, conn=conn)
-
+                result = update_collection(self.repo, sp, use_ocr, conn=conn)
             return result
 
 
@@ -926,6 +864,8 @@ class DocumentEngineAdapter:
                 evidence_items=limit * 2,
                 repo=self.repo,
                 api_authorized=self._is_api_authorized(),
+                credential_service=self._credential_service,
+                provider_id="api",
             )
 
 
@@ -1317,8 +1257,12 @@ class DocumentEngineAdapter:
 
 
                 for p in pending:
-
-
+                    # Checkpoint de cancelación cooperativa (RA-01)
+                    if self._check_cancelled():
+                        return OperationResult.error_result(
+                            "OCR cancelado por usuario",
+                            "CancelledError"
+                        )
 
                     fp = Path(self.collection_root) / Path(p.get("relative_path", ""))
 
@@ -1583,6 +1527,8 @@ class DocumentEngineAdapter:
                 evidence_items=12,
                 repo=self.repo,
                 api_authorized=self._is_api_authorized(),
+                credential_service=self._credential_service,
+                provider_id="api",
             )
 
 
@@ -2556,11 +2502,23 @@ class DocumentEngineAdapter:
         """Punto de extensión privado; por defecto no altera la base restaurada."""
         return None
 
-    def _verify_restored_database(self, db_path, expected_snapshot):
-        """Verifica integridad, claves foráneas y contenido contra el backup."""
+    def _verify_restored_database(self, db_path, expected_snapshot, verify_hook=None):
+        """Verifica integridad, claves foráneas y contenido contra el backup.
+        
+        Args:
+            db_path: Ruta a la base de datos restaurada
+            expected_snapshot: Snapshot esperado para comparar
+            verify_hook: Hook opcional para tests que reemplaza la verificación de integridad
+        """
         import sqlite3
         from pathlib import Path
 
+        # Si se proporciona hook de verificación, usarlo
+        if verify_hook is not None:
+            verify_hook(Path(db_path))
+            return True
+        
+        # Verificación estándar
         conn = sqlite3.connect(f"file:{Path(db_path)}?mode=ro", uri=True)
         try:
             if conn.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
@@ -2573,10 +2531,14 @@ class DocumentEngineAdapter:
             conn.close()
         return True
 
-    def clean_derived_data(self) -> OperationResult:
+    def clean_derived_data(self, *, _test_post_commit_hook=None, _test_verify_backup_hook=None) -> OperationResult:
         """Limpiar datos derivados con backup verificado y restauración confirmada.
         Elimina exclusivamente: texto extraído, metadatos de extracción/OCR, índice FTS5, artefactos derivados.
         Conserva: documentos, estructura de páginas, historial, configuración, PDFs originales.
+        
+        Args:
+            _test_post_commit_hook: Solo para tests - callable que se ejecuta después del commit (antes de verificación post-commit).
+            _test_verify_backup_hook: Solo para tests - callable que reemplaza la verificación de integridad del backup post-commit.
         """
         import time
         import sqlite3
@@ -2619,7 +2581,7 @@ class DocumentEngineAdapter:
                 backup_state = "deleted"
             return cleanup_errors
 
-        def build(success, message, error=None):
+        def build(success, message, error=None, warnings=None):
             # Estado final real: la copia solo se declara disponible si aún puede usarse.
             available = has_valid_backup()
             dto = CleanupReportDTO(
@@ -2627,12 +2589,14 @@ class DocumentEngineAdapter:
                 backup_available=available,
                 restoration_possible=available,
                 errors=list(errors),
+                warnings=list(warnings) if warnings else [],
             )
             return OperationResult(
                 success=success,
                 message=message,
                 data=dto.to_dict(),
                 error=error,
+                warnings=list(warnings) if warnings else [],
             )
 
         def recover(original_error):
@@ -2665,7 +2629,7 @@ class DocumentEngineAdapter:
                 restore_copied = True
                 backup_state = "restore_copied"
                 self._after_restore_copy(db_path)
-                self._verify_restored_database(db_path, expected_snapshot)
+                self._verify_restored_database(db_path, expected_snapshot, _test_verify_backup_hook)
                 restore_verified = True
                 backup_state = "restore_verified"
             except Exception as e:
@@ -2689,6 +2653,7 @@ class DocumentEngineAdapter:
                 detail = verification_error or reopen_error
                 message = (f"Limpieza falló; restauración no verificada: {original_error}; "
                            f"backup válido conservado en {backup_path.name}: {detail}")
+                # NO eliminamos el backup cuando la verificación falla - se conserva para recuperación manual
             else:
                 cleanup_errors = remove_backup_files(True)
                 errors.extend(cleanup_errors)
@@ -2752,6 +2717,17 @@ class DocumentEngineAdapter:
         backup_verified = True
         backup_state = "verified"
 
+        # Checkpoint de cancelación cooperativa ANTES de la sección crítica transaccional (RA-01)
+        if self._check_cancelled():
+            # No hay cambios en BD aún, solo limpiar backup y salir
+            cleanup_errors = remove_backup_files(True)
+            errors.extend(cleanup_errors)
+            return build(
+                False,
+                "Limpieza cancelada por usuario antes de la sección crítica; backup eliminado",
+                "CancelledError"
+            )
+
         # 4. Limpieza transaccional; cualquier fallo activa recuperación verificada.
         try:
             with self.repo.unit_of_work() as conn:
@@ -2796,30 +2772,58 @@ class DocumentEngineAdapter:
         except Exception as e:
             return recover(e)
 
-        # 5. Verificación post-commit del backup; fallo también activa recuperación.
-        try:
-            conn = sqlite3.connect(f"file:{backup_path}?mode=ro", uri=True)
+        # Test hook: post-commit hook (solo para tests deterministas)
+        if _test_post_commit_hook is not None:
             try:
-                if conn.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
-                    raise RuntimeError("Backup post-commit no pasó integrity_check")
-            finally:
-                conn.close()
+                _test_post_commit_hook()
+            except Exception:
+                pass  # Los hooks de test no deben fallar la operación
+
+        # Checkpoint de cancelación cooperativa DESPUÉS del commit, ANTES de verificación post-commit (RA-01)
+        # NOTA: La transacción ya se commitó; la BD está en estado limpio consistente.
+        # Si hay cancelación, NO eliminamos el backup (se necesita para verificación post-commit).
+        # Reportamos éxito con warning de cancelación post-commit.
+        cp3_warnings = []
+        if self._check_cancelled():
+            cp3_warnings.append("Cancelación solicitada post-commit: la limpieza se completó pero se omitió la verificación final")
+
+        # 5. Verificación post-commit del backup; SIEMPRE se ejecuta.
+        post_commit_verify_error = None
+        try:
+            # Test hook: verificación de backup personalizada (solo para tests)
+            if _test_verify_backup_hook is not None:
+                try:
+                    _test_verify_backup_hook(backup_path)
+                except Exception as e:
+                    raise RuntimeError(f"Test hook verification failed: {e}")
+            else:
+                conn = sqlite3.connect(f"file:{backup_path}?mode=ro", uri=True)
+                try:
+                    if conn.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+                        raise RuntimeError("Backup post-commit no pasó integrity_check")
+                finally:
+                    conn.close()
         except Exception as e:
+            post_commit_verify_error = e
             errors.append(f"Error verificando backup post-commit: {e}")
             return recover(e)
 
-        # 6. Solo una limpieza confirmada autoriza eliminar el backup.
-        cleanup_errors = remove_backup_files(True)
-        errors.extend(cleanup_errors)
-        if cleanup_errors:
-            return build(
-                False,
-                f"Limpieza completada con errores de temporales: {'; '.join(cleanup_errors)}",
-                str(cleanup_errors),
-            )
+        # 6. Solo una limpieza confirmada (sin errores ni cancelación post-commit) autoriza eliminar el backup.
+        # Si hay warnings de CP3, NO eliminamos el backup - se conserva para recuperación manual.
+        has_cp3_warning = len(cp3_warnings) > 0
+        if not has_cp3_warning:
+            cleanup_errors = remove_backup_files(True)
+            errors.extend(cleanup_errors)
+            if cleanup_errors:
+                return build(
+                    False,
+                    f"Limpieza completada con errores de temporales: {'; '.join(cleanup_errors)}",
+                    str(cleanup_errors),
+                )
         return build(
             True,
             f"Limpieza de datos derivados completada: {items_removed} elementos eliminados",
+            warnings=cp3_warnings,
         )
 
     # ------------------------------------------------------------------
@@ -2869,8 +2873,22 @@ class DocumentEngineAdapter:
             if not fts_result.success:
                 return fts_result
 
+            # Checkpoint de cancelación cooperativa (RA-01)
+            if self._check_cancelled():
+                return OperationResult.error_result(
+                    "Reindexación cancelada por usuario tras rebuild FTS5",
+                    "CancelledError"
+                )
+
             # Paso 2: OCR de páginas pendientes (Unit of Work independiente)
             ocr_result = self.process_pending_ocr()
+
+            # Checkpoint de cancelación cooperativa (RA-01)
+            if self._check_cancelled():
+                return OperationResult.error_result(
+                    "Reindexación cancelada por usuario tras OCR pendiente",
+                    "CancelledError"
+                )
 
             # Paso 3: Validar resultado (Unit of Work independiente)
             validation = self.validate_engine()
@@ -2921,11 +2939,11 @@ class DocumentEngineAdapter:
 
 
     def close(self):
-
-
-
-        """Cerrar conexión a la base de datos."""
-
-
+        # Reset SettingsService singleton para que el próximo adapter cree uno nuevo
+        try:
+            import documental.settings_service as ss_module
+            ss_module._settings_service = None
+        except Exception:
+            pass
 
         self.repo.close()

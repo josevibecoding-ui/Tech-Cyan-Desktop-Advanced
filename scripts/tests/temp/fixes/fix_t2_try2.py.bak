@@ -1,0 +1,32 @@
+with open('scripts/tests/test_ra01_ra02_deterministic.py', 'r', encoding='utf-8') as f:
+    content = f.read()
+
+# Find the exact position to insert the finally block
+# The T2 test has an outer try that needs a finally block
+# The pattern is: print("✓ T2 verificado...") followed by blank line and next function
+
+old_text = '''            print("✓ T2 verificado: Rollback automático SQLite, snapshot original restaurado, sin recover()")
+        
+def test_ra01_recover_post_commit_fail_restoration_fail_keeps_backup:'''
+
+new_text = '''            print("✓ T2 verificado: Rollback automático SQLite, snapshot original restaurado, sin recover()")
+        
+        finally:
+            pass
+        
+def test_ra01_recover_post_commit_fail_restoration_fail_keeps_backup:'''
+
+if old_text in content:
+    new_content = content.replace(old_text, new_text)
+    with open('scripts/tests/test_ra01_ra02_deterministic.py', 'w', encoding='utf-8') as f:
+        f.write(new_content)
+    print('SUCCESS: Added finally block to T2 test')
+else:
+    print('Old text not found')
+    # Show what's actually there
+    idx = content.find('print("✓ T2 verificado')
+    if idx >= 0:
+        print('Found at', idx)
+        print(repr(content[idx:idx+200]))
+    else:
+        print('Print statement not found')

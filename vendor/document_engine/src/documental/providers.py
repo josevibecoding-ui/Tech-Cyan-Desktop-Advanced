@@ -66,8 +66,8 @@ class MockProvider(Provider):
 class APIProvider(Provider):
     """Proveedor real HTTP (compatible con la API de chat más extendida).
 
-    Requiere configuración en variables de entorno TCDA_AI_*:
-    - TCDA_AI_API_KEY (obligatoria; la clave nunca se almacena)
+    Requiere configuración en variables de entorno TCDA_AI_* o credenciales seguras:
+    - TCDA_AI_API_KEY / credential_service (obligatoria; la clave nunca se almacena)
     - TCDA_AI_BASE_URL (opcional; por defecto https://api.openai.com/v1)
     - TCDA_AI_MODEL    (opcional; por defecto gpt-4o-mini)
     """
@@ -78,8 +78,19 @@ class APIProvider(Provider):
                  base_url: Optional[str] = None,
                  model: Optional[str] = None,
                  timeout: int = 60,
-                 max_retries: int = 3):
-        self.api_key = api_key or os.getenv("TCDA_AI_API_KEY", "")
+                 max_retries: int = 3,
+                 credential_service: Optional[object] = None,
+                 provider_id: str = "api"):
+        # Intentar obtener la clave del credential_service primero
+        if credential_service is not None and hasattr(credential_service, 'get_api_key'):
+            cred_key = credential_service.get_api_key(provider_id)
+            if cred_key:
+                self.api_key = cred_key
+            else:
+                self.api_key = api_key or os.getenv("TCDA_AI_API_KEY", "")
+        else:
+            self.api_key = api_key or os.getenv("TCDA_AI_API_KEY", "")
+        
         self.base_url = (base_url or os.getenv("TCDA_AI_BASE_URL")
                          or "https://api.openai.com/v1").rstrip("/")
         self.model = model or os.getenv("TCDA_AI_MODEL", "gpt-4o-mini")
@@ -87,8 +98,8 @@ class APIProvider(Provider):
         self.max_retries = max_retries
         if not self.api_key:
             raise ProviderError(
-                "Falta TCDA_AI_API_KEY en el entorno. Configure la clave o use "
-                "el modo mock (predeterminado).")
+                "Falta API key. Configure la clave en Credential Manager o use "
+                "la variable de entorno TCDA_AI_API_KEY.")
         if not self.base_url.startswith(("http://", "https://")):
             raise ProviderError("TCDA_AI_BASE_URL debe ser http(s).")
 
@@ -179,7 +190,9 @@ def is_api_authorized() -> bool:
         return False
 
 
-def get_provider(mode: Optional[str] = None, *, api_authorized: bool = False) -> Provider:
+def get_provider(mode: Optional[str] = None, *, api_authorized: bool = False,
+                 credential_service: Optional[object] = None,
+                 provider_id: str = "api") -> Provider:
     """Fabrica el proveedor según configuración (por defecto: mock).
 
     API exige `api_authorized=True` explícito: sin él no se construye el
@@ -192,7 +205,7 @@ def get_provider(mode: Optional[str] = None, *, api_authorized: bool = False) ->
         if api_authorized is not True or not is_api_authorized():
             raise ProviderError(
                 "Proveedor API no autorizado: se requiere confirmación explícita.")
-        return APIProvider()
+        return APIProvider(credential_service=credential_service, provider_id=provider_id)
     raise ProviderError(f"Proveedor desconocido: {mode!r} (use mock o api)")
 
 

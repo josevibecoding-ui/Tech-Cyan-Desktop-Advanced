@@ -206,6 +206,7 @@ class CleanupReportDTO:
     backup_available: bool = False
     restoration_possible: bool = False
     errors: List[str] = field(default_factory=list)
+    warnings: List[str] = field(default_factory=list)
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)

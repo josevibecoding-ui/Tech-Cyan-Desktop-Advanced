@@ -1,0 +1,6 @@
+0: def test_ra01_exception_during_transaction_sqlite_rollback():
+10:     try:
+38:                 try:
+78:                 except Exception as e:
+84:         try:
+88:         except RuntimeError as e:

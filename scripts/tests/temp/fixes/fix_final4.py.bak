@@ -1,0 +1,15 @@
+with open('scripts/tests/test_ra01_ra02_deterministic.py', 'r', encoding='utf-8') as f:
+    content = f.read()
+
+# Find and remove the problematic finally: pass block
+old_pattern = "finally:\n            pass\n\n\ndef test_ra01_recover_post_commit_fail_restoration_fail_keeps_backup():"
+
+new_text = "def test_ra01_recover_post_commit_fail_restoration_fail_keeps_backup():"
+
+if old_pattern in content:
+    content = content.replace(old_pattern, new_text)
+    with open('scripts/tests/test_ra01_ra02_deterministic.py', 'w', encoding='utf-8') as f:
+        f.write(content)
+    print('SUCCESS: Removed finally: pass block')
+else:
+    print('Pattern not found')

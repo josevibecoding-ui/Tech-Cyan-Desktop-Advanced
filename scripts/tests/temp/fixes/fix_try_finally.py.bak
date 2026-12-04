@@ -1,0 +1,25 @@
+with open('scripts/tests/test_ra01_ra02_deterministic.py', 'r', encoding='utf-8') as f:
+    content = f.read()
+
+# Find the exact position
+idx = content.find('print("✓ T2 verificado: Rollback automático SQLite, snapshot original restaurado, sin recover()")')
+if idx >= 0:
+    # Find the next function definition after this
+    next_func = content.find('\ndef test_ra01_recover_post_commit_fail_restoration_fail_keeps_backup():', idx)
+    if next_func >= 0:
+        # Insert the finally block between the print and the next function
+        old_text = content[idx:next_func]
+        # Find the end of the print statement line
+        line_end = content.find('\n', idx)
+        if line_end >= 0:
+            # Insert after the print statement line
+            new_content = content[:line_end+1] + '\n        finally:\n            pass\n\n' + content[line_end+1:]
+            with open('scripts/tests/test_ra01_ra02_deterministic.py', 'w', encoding='utf-8') as f:
+                f.write(new_content)
+            print('SUCCESS')
+        else:
+            print('Could not find line end')
+    else:
+        print('Next function not found')
+else:
+    print('Print statement not found')

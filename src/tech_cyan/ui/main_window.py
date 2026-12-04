@@ -267,6 +267,17 @@ class MainWindow(ctk.CTk):
         # Procesar cola de jobs periódicamente
         self.after(100, self._process_job_queue)
 
+    def wait_for_worker(self, timeout: float = 2.0) -> bool:
+        """Esperar a que el worker termine.
+        
+        Args:
+            timeout: Tiempo máximo de espera en segundos.
+            
+        Returns:
+            True si el worker terminó, False si timeout.
+        """
+        return self._worker_finished_event.wait(timeout)
+
     # ─── Inicialización ───
     def _init_adapter(self):
         try:
@@ -1169,6 +1180,11 @@ class MainWindow(ctk.CTk):
         self._worker_finished_event.clear()
         self._outcome_communicated = False
 
+        # Inyectar evento de cancelación en el adapter (RA-01)
+        cancel_event = self.__dict__.get('_shutdown_cancel_event')
+        if self.adapter and hasattr(self.adapter, 'set_cancel_event'):
+            self.adapter.set_cancel_event(cancel_event)
+
         # Deshabilitar botones de mantenimiento
         for attr in _MAINT_BUTTON_NAMES:
             btn = getattr(self, attr, None)
@@ -1207,6 +1223,9 @@ class MainWindow(ctk.CTk):
                     except queue.Full:
                         pass
             finally:
+                # Limpiar evento de cancelación en el adapter (RA-01)
+                if self.adapter and hasattr(self.adapter, 'set_cancel_event'):
+                    self.adapter.set_cancel_event(None)
                 if self._last_completed_token is None or op_token > self._last_completed_token:
                     self._last_completed_token = op_token
                 self._worker_finished_event.set()
@@ -1343,8 +1362,9 @@ class MainWindow(ctk.CTk):
         backup_avail = dto.get("backup_available", False)
         restore_possible = dto.get("restoration_possible", False)
         errors = dto.get("errors", [])
+        warnings = dto.get("warnings", [])
 
-        if items == 0 and not errors:
+        if items == 0 and not errors and not warnings:
             output = [
                 f"Operación: clean_derived_data",
                 f"Estado: Éxito",
@@ -1359,9 +1379,16 @@ class MainWindow(ctk.CTk):
                 f"Limpieza completada. Elementos eliminados: {items}.",
             ]
 
+        # Mostrar warnings si existen (ej. cancelación post-commit CP3)
+        if warnings:
+            output.append("")
+            output.append("Avisos:")
+            for w in warnings:
+                output.append(f"  - {w}")
+
         if backup_avail:
             output.append("")
-            output.append("⚠ Respaldo conservado (error al eliminar temporales).")
+            output.append("⚠ Respaldo conservado (error al eliminar temporales o cancelación post-commit).")
             output.append(f"  Respaldo disponible: Sí")
             output.append(f"  Restauración posible: Sí")
             if errors:

@@ -1,0 +1,71 @@
+import tempfile
+import sqlite3
+from pathlib import Path
+import sys
+sys.path.insert(0, 'vendor/document_engine/src')
+from documental.document_engine_adapter import DocumentEngineAdapter
+
+db_path = Path(tempfile.gettempdir()) / 'test_cp3_backup2.db'
+adapter = DocumentEngineAdapter(db_path=str(db_path), create_if_missing=True)
+repo = adapter.repo
+
+with repo.unit_of_work() as conn:
+    conn.execute("""
+        INSERT INTO documents (document_id, relative_path, filename, content_sha256, file_size, modified_at, page_count, status)
+        VALUES ('doc1', 'test.pdf', 'test.pdf', 'abc123', 100, '2024-01-01', 1, 'indexed')
+    """)
+    conn.execute("""
+        INSERT INTO pages (page_id, document_id, page_number, text, extraction_method, quality_status)
+        VALUES ('doc1-p1', 'doc1', 1, 'texto original', 'digital', 'ok')
+    """)
+
+import threading
+cancel_event = threading.Event()
+adapter.set_cancel_event(cancel_event)
+
+# Hook para fallar verificación post-commit (simula integridad fallida)
+def fail_verify_hook(backup_path):
+    raise RuntimeError('Simulated post-commit integrity check failure')
+
+result = adapter.clean_derived_data(_test_verify_backup_hook=fail_verify_hook)
+
+print(f'Result success: {result.success}')
+print(f'Result error: {result.error}')
+print(f'Result warnings: {result.warnings}')
+print(f'Result message: {result.message}')
+print(f'Result data: {result.data}')
+
+# Check backup files
+import glob
+backup_pattern = str(db_path.with_suffix('')) + '.bak_cleanup_*'
+backup_files = glob.glob(backup_pattern)
+print(f'Backup files: {backup_files}')
+print(f'Backup preserved: {len(backup_files) > 0}')
+
+# Check DB state
+with sqlite3.connect(db_path) as conn:
+    text = conn.execute('SELECT text FROM pages WHERE page_id=?', ('doc1-p1',)).fetchone()[0]
+    print(f'Page text restored: {text}')
+    text_count = conn.execute('SELECT COUNT(*) FROM pages WHERE text IS NOT NULL').fetchone()[0]
+    print(f'Pages with text: {text_count}')
+
+adapter.close()
+import os
+try:
+    adapter.repo.close()
+except:
+    pass
+for f in backup_files:
+    try:
+        os.unlink(f)
+    except:
+        pass
+try:
+    os.unlink(db_path)
+except:
+    pass
+for suffix in ['-wal', '-shm']:
+    try:
+        os.unlink(str(db_path) + suffix)
+    except:
+        pass

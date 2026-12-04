@@ -1,0 +1,4 @@
+88:         except RuntimeError as e:
+89:             assert "Simulated SQL failure during transaction" in str(e)
+90:             
+91:             # 1. Verificar rollback automático de SQLite: BD
