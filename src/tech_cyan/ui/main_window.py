@@ -1016,10 +1016,18 @@ class MainWindow(ctk.CTk):
         query = self.search_entry.get().strip()
         if not query or not self.adapter:
             return
+        
+        # Get current index state for history
+        index_state = None
+        if hasattr(self.adapter, 'repo'):
+            index_state = self.adapter.repo.get_index_state()
+        elif hasattr(self, 'history_service') and hasattr(self.history_service, 'settings'):
+            index_state = self.history_service.settings.get_index_state()
+        
         def do_search():
             try:
                 result = self.adapter.search_documents(query, limit=20)
-                self._job_queue.put(("search_results", (query, result)))
+                self._job_queue.put(("search_results", (query, result, index_state)))
             except Exception as e:
                 self._job_queue.put(("error", str(e)))
         threading.Thread(target=do_search, daemon=True).start()
@@ -1030,19 +1038,58 @@ class MainWindow(ctk.CTk):
         loading.grid(row=0, column=0, padx=40, pady=60)
 
     def _display_search_results(self, data: tuple):
-        query, result = data
+        # Support both old (query, result) and new (query, result, index_state) formats
+        if len(data) == 3:
+            query, result, index_state = data
+        else:
+            query, result = data
+            index_state = None
+        
         for w in self.search_results_frame.winfo_children():
             w.destroy()
         if not result.success:
             ctk.CTkLabel(self.search_results_frame, text=f"Error: {result.message}", font=self.FONTS["body"], text_color=COLORS["error"]).grid(row=0, column=0, padx=40, pady=60)
+            
+            # Record failed search in history
+            if hasattr(self, 'history_service') and self.history_service:
+                try:
+                    self.history_service.add_search_history(
+                        query=query,
+                        results_count=0,
+                        provider_mode="mock",
+                        errors=[result.message],
+                        search_type="quick",
+                        index_state=index_state
+                    )
+                except Exception:
+                    pass  # Don't break search UX on history errors
             return
+        
         docs = result.data.get("documents", []) if result.data else []
+        results_count = len(docs)
+        doc_ids = [doc.get("document_id", "") for doc in docs] if docs else []
+        
         if not docs:
             self.search_empty = EmptyState(self.search_results_frame, icon="🔍", title=f'Sin resultados para "{query}"', message="Prueba con otros términos de búsqueda.")
             self.search_empty.grid(row=0, column=0, sticky="nsew", padx=40, pady=60)
-            return
-        for i, doc in enumerate(docs):
-            self._create_doc_card(self.search_results_frame, doc, i)
+        else:
+            for i, doc in enumerate(docs):
+                self._create_doc_card(self.search_results_frame, doc, i)
+        
+        # Record successful search in history
+        if hasattr(self, 'history_service') and self.history_service:
+            try:
+                self.history_service.add_search_history(
+                    query=query,
+                    results_count=results_count,
+                    provider_mode="mock",
+                    clicked_doc_id=None,
+                    search_type="quick",
+                    index_state=index_state,
+                    doc_ids=doc_ids
+                )
+            except Exception:
+                pass  # Don't break search UX on history errors
 
     def _clear_search(self):
         self.search_entry.delete(0, "end")
