@@ -151,10 +151,15 @@ class Repository:
                 CREATE TABLE IF NOT EXISTS search_history (
                     search_id         TEXT PRIMARY KEY,
                     query             TEXT NOT NULL,
+                    search_type       TEXT,               -- 'quick'|'filtered'|'advanced'
                     filters_json      TEXT,
                     results_count     INTEGER DEFAULT 0,
                     provider_mode     TEXT NOT NULL DEFAULT 'mock',
+                    warnings_json     TEXT,               -- JSON array de warnings
+                    errors_json       TEXT,               -- JSON array de errores
                     clicked_doc_id    TEXT,
+                    index_state       TEXT,               -- Versión/estado del índice usado
+                    doc_ids_json      TEXT,               -- JSON array de document_ids encontrados
                     created_at        TEXT NOT NULL DEFAULT (datetime('now'))
                 );
             """)
@@ -207,6 +212,9 @@ class Repository:
 
             # Migración: conversation_messages session_id -> chat_id
             self._migrate_messages_to_chats()
+
+            # Migración: search_history new columns
+            self._migrate_search_history_columns()
 
             self.conn.commit()
 
@@ -266,6 +274,25 @@ class Repository:
                 
             except Exception as e:
                 logger.warning(f"Error en migración session_id -> chat_id: {e}")
+
+    def _migrate_search_history_columns(self):
+        """Migrar search_history para añadir nuevas columnas en BDs existentes."""
+        with self._lock:
+            try:
+                cols = [r[1] for r in self.conn.execute("PRAGMA table_info(search_history)")]
+                new_columns = [
+                    ("search_type", "TEXT"),
+                    ("warnings_json", "TEXT"),
+                    ("errors_json", "TEXT"),
+                    ("index_state", "TEXT"),
+                    ("doc_ids_json", "TEXT"),
+                ]
+                for col_name, col_type in new_columns:
+                    if col_name not in cols:
+                        logger.info(f"Migrando search_history: añadiendo columna {col_name}")
+                        self.conn.execute(f"ALTER TABLE search_history ADD COLUMN {col_name} {col_type}")
+            except Exception as e:
+                logger.warning(f"Error en migración search_history columns: {e}")
 
     def _create_tables(self):
         with self._lock:
@@ -400,15 +427,20 @@ class Repository:
                 );
             """)
 
-            # search_history: historial de b\u00fasquedas realizadas
+            # search_history: historial de búsquedas realizadas
             self.conn.execute("""
                 CREATE TABLE IF NOT EXISTS search_history (
                     search_id         TEXT PRIMARY KEY,
                     query             TEXT NOT NULL,
+                    search_type       TEXT,               -- 'quick'|'filtered'|'advanced'
                     filters_json      TEXT,
                     results_count     INTEGER DEFAULT 0,
                     provider_mode     TEXT NOT NULL DEFAULT 'mock',
+                    warnings_json     TEXT,               -- JSON array de warnings
+                    errors_json       TEXT,               -- JSON array de errores
                     clicked_doc_id    TEXT,
+                    index_state       TEXT,               -- Versión/estado del índice usado
+                    doc_ids_json      TEXT,               -- JSON array de document_ids encontrados
                     created_at        TEXT NOT NULL DEFAULT (datetime('now'))
                 );
             """)
@@ -1224,14 +1256,19 @@ class Repository:
     # Search History
     def add_search_history(self, search_id: str, query: str, filters_json: Optional[str],
                             results_count: int, provider_mode: str, clicked_doc_id: Optional[str],
-                            conn=None) -> bool:
+                            search_type: Optional[str] = None, warnings_json: Optional[str] = None,
+                            errors_json: Optional[str] = None, index_state: Optional[str] = None,
+                            doc_ids_json: Optional[str] = None, conn=None) -> bool:
         c = conn if conn is not None else self.conn
         with self._lock:
             try:
                 c.execute("""
-                    INSERT INTO search_history (search_id, query, filters_json, results_count, provider_mode, clicked_doc_id)
-                    VALUES (?, ?, ?, ?, ?, ?)
-                """, (search_id, query, filters_json, results_count, provider_mode, clicked_doc_id))
+                    INSERT INTO search_history 
+                    (search_id, query, search_type, filters_json, results_count, provider_mode, 
+                     warnings_json, errors_json, clicked_doc_id, index_state, doc_ids_json)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """, (search_id, query, search_type, filters_json, results_count, provider_mode,
+                      warnings_json, errors_json, clicked_doc_id, index_state, doc_ids_json))
                 if conn is None:
                     self.conn.commit()
                 return True
@@ -1239,15 +1276,43 @@ class Repository:
                 logger.warning(f"Error añadiendo búsqueda a historial: {e}")
                 return False
 
-    def get_search_history(self, limit: int = 50, conn=None) -> List[Dict[str, Any]]:
+    def get_search_history(self, limit: int = 50, offset: int = 0,
+                            search_type: Optional[str] = None,
+                            date_from: Optional[str] = None,
+                            date_to: Optional[str] = None,
+                            query_contains: Optional[str] = None,
+                            conn=None) -> List[Dict[str, Any]]:
         c = conn if conn is not None else self.conn
         with self._lock:
             try:
-                cur = c.execute("""
+                # Build dynamic query with optional filters
+                where_clauses = []
+                params = []
+                
+                if search_type:
+                    where_clauses.append("search_type = ?")
+                    params.append(search_type)
+                if date_from:
+                    where_clauses.append("date(created_at) >= date(?)")
+                    params.append(date_from)
+                if date_to:
+                    where_clauses.append("date(created_at) <= date(?)")
+                    params.append(date_to)
+                if query_contains:
+                    where_clauses.append("query LIKE ?")
+                    params.append(f"%{query_contains}%")
+                
+                where_sql = "WHERE " + " AND ".join(where_clauses) if where_clauses else ""
+                
+                query = f"""
                     SELECT * FROM search_history
+                    {where_sql}
                     ORDER BY created_at DESC
-                    LIMIT ?
-                """, (limit,))
+                    LIMIT ? OFFSET ?
+                """
+                params.extend([limit, offset])
+                
+                cur = c.execute(query, params)
                 cols = [d[0] for d in cur.description]
                 return [dict(zip(cols, row)) for row in cur.fetchall()]
             except Exception as e:
@@ -1258,10 +1323,10 @@ class Repository:
         c = conn if conn is not None else self.conn
         with self._lock:
             try:
-                c.execute("DELETE FROM search_history WHERE search_id=?", (search_id,))
+                cur = c.execute("DELETE FROM search_history WHERE search_id=?", (search_id,))
                 if conn is None:
                     self.conn.commit()
-                return True
+                return cur.rowcount > 0
             except Exception as e:
                 logger.warning(f"Error eliminando búsqueda {search_id}: {e}")
                 return False
@@ -1277,6 +1342,18 @@ class Repository:
             except Exception as e:
                 logger.warning(f"Error limpiando historial búsquedas: {e}")
                 return 0
+
+    def get_index_state(self, conn=None) -> Optional[str]:
+        """Obtiene el estado/versión actual del índice."""
+        c = conn if conn is not None else self.conn
+        with self._lock:
+            try:
+                cur = c.execute("SELECT value FROM meta WHERE key='index_state'")
+                row = cur.fetchone()
+                return row[0] if row else None
+            except Exception as e:
+                logger.warning(f"Error obteniendo index_state: {e}")
+                return None
 
     # Operation History
     def add_operation_history(self, operation_id: str, operation_type: str, display_name: str,

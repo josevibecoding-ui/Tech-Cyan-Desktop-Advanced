@@ -263,21 +263,37 @@ class SettingsService:
     # --- Search History ---
     def add_search_history(self, query: str, filters_json: Optional[str], results_count: int,
                             provider_mode: str, clicked_doc_id: Optional[str] = None,
-                            *, search_id: Optional[str] = None) -> str:
+                            search_type: Optional[str] = None, warnings_json: Optional[str] = None,
+                            errors_json: Optional[str] = None, index_state: Optional[str] = None,
+                            doc_ids_json: Optional[str] = None, *, search_id: Optional[str] = None) -> str:
         """Registrar búsqueda, retorna search_id."""
         if search_id is None:
             search_id = uuid.uuid4().hex
-        self.repo.add_search_history(search_id, query, filters_json, results_count, provider_mode, clicked_doc_id)
+        self.repo.add_search_history(
+            search_id, query, filters_json, results_count, provider_mode, clicked_doc_id,
+            search_type, warnings_json, errors_json, index_state, doc_ids_json
+        )
         return search_id
 
-    def get_search_history(self, limit: int = 50) -> List[Dict[str, Any]]:
-        return self.repo.get_search_history(limit=limit)
+    def get_search_history(self, limit: int = 50, offset: int = 0,
+                            search_type: Optional[str] = None,
+                            date_from: Optional[str] = None,
+                            date_to: Optional[str] = None,
+                            query_contains: Optional[str] = None) -> List[Dict[str, Any]]:
+        return self.repo.get_search_history(
+            limit=limit, offset=offset, search_type=search_type,
+            date_from=date_from, date_to=date_to, query_contains=query_contains
+        )
 
     def delete_search_history(self, search_id: str) -> bool:
         return self.repo.delete_search_history(search_id)
 
     def clear_search_history(self) -> int:
         return self.repo.clear_search_history()
+
+    def get_index_state(self) -> Optional[str]:
+        """Obtiene el estado/versión actual del índice."""
+        return self.repo.get_index_state()
 
     # --- Evidence Citations ---
     def add_evidence_citation(self, message_id: str, doc_index: int, page_number: int,
