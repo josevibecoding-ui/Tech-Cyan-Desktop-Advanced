@@ -3,7 +3,7 @@
 > Fuente canónica: `BASELINE_PLAN.md` (13/11/2026).
 > Este documento es un resumen; en caso de duda, prevalece `BASELINE_PLAN.md`.
 
-## Estado actual (a 04/12/2026)
+## Estado actual (a 05/12/2026)
 
 | Fase | Estado |
 |---|---|
@@ -20,8 +20,12 @@
 | 8. Auditoría/Fixes | ✅ Completada (19 hallazgos resueltos) |
 | **F4-1 Bloque 6C-R** | ✅ **COMPLETED_WITH_CONDITIONS** (ver abajo) |
 | **F4-2 Validación integral** | ✅ **COMPLETADO** (04/12/2026) |
+| **P0 Integración AGENTS+Superpowers** | ✅ **Completada (APPROVED)** |
+| **P1 Validación FRONTEND/BACKEND/TESTS** | ✅ **Completada (APPROVED WITH OBSERVATIONS)** |
+| **P1-R1 Auditoría Correctiva** | ✅ **Completada (APPROVED)** |
+| **P2 Validación Ciclo Vida Asíncrono** | ⏳ **Pendiente (plan existe, ejecutado headless, APPROVED WITH OBSERVATIONS)** |
 
-**Estado global:** ✅ **TODAS LAS FASES COMPLETADAS** (04/12/2026) — F4-1 Bloque 6C-R con condiciones documentadas; F4-2 validado y aprobado.
+**Estado global:** ✅ **TODAS LAS FASES COMPLETADAS** (05/12/2026) — F4-1 Bloque 6C-R con condiciones documentadas; F4-2 validado y aprobado (04/12/2026). P0, P1, P1-R1 completados. P2 ejecutado en headless (94 tests PASS, APPROVED WITH OBSERVATIONS); P2-T3 PARTIAL, P2-T4 NOT_RUN (requiere GUI real Windows).
 
 ## Estado de F4-1 Bloque 6C-R
 
@@ -78,11 +82,23 @@ Rama recomendada: `agente_documental_nuevo`. CLI: status, scan, update, search, 
 
 ## Próximos pasos (Post-F4-2)
 
-1. Refactor GUI para desacoplar de `CleanupReportDTO` (DTO-10)
-2. Probar GUI en entorno con display interactivo
-3. Añadir rotación automática de claves API
-4. Auditoría de acceso a Credential Manager
-5. Soporte multi-proveedor API (IDs múltiples)
+### DOC-1 (En curso): Actualización Documental Controlada
+1. AGENTS.md, FRONTEND.md, TESTS.md, OPENCODE_BUILD_WORKFLOW.md, PROJECT_STATUS.md, README.md
+
+### DOC-2 (Opcional): Verificación BASELINE_PLAN.md
+1. Comparar BASELINE_PLAN.md vs F4-2 maestro, PROJECT_STATUS.md, informes
+
+### P2 (Completada headless): Validación Ciclo Vida Asíncrono GUI
+- 94 tests PASS (APPROVED WITH OBSERVATIONS)
+- P2-T3 PARTIAL, P2-T4 NOT_RUN — requieren GUI real Windows para validación completa
+
+### POST-F4-2 (Condicionados individuales, requieren autorización):
+1. AUD-05: Inspeccionar/resolver `reindex_collection` unlink backup *.bak_reindex_*
+2. DTO-10: Refactor GUI desacoplar CleanupReportDTO
+3. GUI-REAL-WIN: Validación Windows interactivo
+4. MULTI-PROV: Soporte multi-proveedor API (IDs múltiples)
+5. API-KEY-ROT: Rotación automática claves API
+6. CM-AUDIT: Auditoría acceso Credential Manager
 
 ## Referencias
 

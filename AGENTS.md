@@ -128,28 +128,121 @@ sin nube/sync · sin embeddings.
   Remediación: `ENGINE_REMEDIATION_PLAN.md` · Seguridad: `SECURITY.md`.
 - Estado y planificación: `BASELINE_PLAN.md`, `PROJECT_STATUS.md`,
   `IMPLEMENTATION_ROADMAP.md`, `QUALITY_AND_TESTING.md`.
-- ADRs: `docs/adr/ADR-001-*` … `ADR-006-*`.
+- ADRs: `docs/decisions/ADR-001-*` … `ADR-006-*`.
 - MCP: `MCP_DEVTOOLS_SPEC.md`, `MCP_SETUP.md`, `REFERENCES.md`.
 
 ## Skills (cargar solo los de la tarea; máximo 2 por tarea)
-| Skill | Cuándo cargarlo | Contrato específico (no repetido en AGENTS.md) |
-|---|---|---|
-| `file-organizer` | Tras cerrar fase o cuando haya archivos sueltos | Organización de archivos, `.gitignore`, artefactos, licencias, validación de ADRs |
-| `testing-quality` | Al diseñar o ejecutar pruebas | Pirámide, 10 casos críticos, marker `isolated`, handoff a `file-organizer` |
-| `document-engine` | Al tocar el motor o su adapter | 12 contratos de `DocumentEngineAdapter`, 4 capas, 8 riesgos, comandos `mode=ro` |
-| `sqlite-data-safety` | Al diseñar esquema, migraciones o backups | Dos DB, PRAGMAs, `schema_migrations`, backup verificable |
-| `packaging-windows` | Al preparar PyInstaller onedir | ADR-006 (AGPL PyMuPDF), Tesseract, `--add-data`, `--collect-all`, onedir limpio |
-| `ai-provider-integration` | Al implementar IA o credenciales | 6 contratos (`Provider`…`ResponseNormalizer`), Mock explícito, sin fallback silencioso |
-| `external-tools` | Dudas de API externa o tareas git/gh | `pydoc`/`inspect.signature`; `git`/`gh` de solo lectura; sin tokens en logs |
+
+Las skills de proyecto (file-organizer, testing-quality, document-engine, sqlite-data-safety, packaging-windows, ai-provider-integration, external-tools, mcp-devtools, planning-with-files) se invocan via `skill` tool desde `.opencode/skills/`. Cada una define su contrato específico: cuándo cargarla y qué ámbito cubre.
+
+Las skills de Superpowers (brainstorming, writing-plans, test-driven-development, systematic-debugging, verification-before-completion, code-review, using-superpowers, find-skills) se invocan via plugin MCP/OpenCode.
+
+**Máximo 2 skills TOTALES por tarea** (proyecto + Superpowers combinadas).
 
 Skill exploratorio (no cargar en V1): `mcp-devtools` — ver `MCP_DEVTOOLS_SPEC.md`.
 Camino operativo de diagnóstico: skill `document-engine`, sección "Comandos allowlisted".
+
+## Documentación especializada
+
+Antes de editar código, leer los contratos aplicables:
+
+- `FRONTEND.md` — interfaz CustomTkinter, navegación, widgets, accesibilidad, concurrencia visual y compatibilidad Windows. Obligatorio al trabajar en la UI.
+- `BACKEND.md` — lógica de negocio, servicios, contratos, persistencia e integraciones. Obligatorio al trabajar en servicios, repositorios o el adapter.
+- `TESTS.md` — estrategia, aislamiento, pruebas y evidencia. Obligatorio al diseñar, modificar o ejecutar pruebas.
+
+Cuando una tarea abarque varias capas, leer la documentación combinada correspondiente.
+
+Jerarquía: `AGENTS.md` prevalece sobre los documentos especializados. Si dos instrucciones parecen contradecirse, **detenerse y pedir decisión**; no elegir en silencio.
+
+No duplicar en `AGENTS.md` las reglas ya definidas en los contratos especializados. Cada documento define su ámbito específico; el flujo común vive aquí, una sola vez.
+
+No asumir que una instrucción documental equivale a funcionalidad implementada. El código existente es evidencia del comportamiento actual, no autorización automática para cambiar el diseño documentado.
+
+## Integración de Superpowers
+
+Utilizar el plugin Superpowers cuando sus habilidades aporten valor al análisis, planificación, implementación, depuración o revisión del código.
+
+- Identificar y consultar las habilidades pertinentes antes de utilizarlas.
+- Cargar solo los skills de la tarea; máximo 2 por tarea.
+- No cargar varios skills que repitan la misma función.
+- Aplicar TDD para correcciones funcionales y Systematic Debugging para investigar fallos.
+- Utilizar Writing Plans y Executing Plans en tareas complejas o multifase.
+- Aplicar Code Review y Verification Before Completion cuando corresponda.
+- Evitar habilidades y procesos redundantes en tareas pequeñas.
+- Respetar siempre las instrucciones de `AGENTS.md` y los contratos `FRONTEND.md`, `BACKEND.md` y `TESTS.md`.
+- No permitir que Superpowers amplíe el alcance, autorice cambios arquitectónicos, añada dependencias o ejecute acciones destructivas sin aprobación expresa.
+- Registrar las habilidades utilizadas y sus resultados relevantes en el informe de trabajo.
+
+**Principio:** utilizar Superpowers de forma selectiva para mejorar la calidad sin incrementar innecesariamente la complejidad, los pasos o el consumo de recursos.
+
+Si las skills no están instaladas o disponibles, no inventar ni simular su utilización.
+
+**Límite unificado de skills:** El límite de "máximo 2 skills por tarea" (AGENTS.md §134) aplica a la **suma total** de skills de proyecto (`.opencode/skills/`) y skills de Superpowers (plugin MCP). No se pueden cargar 2 de proyecto + 2 de Superpowers = 4; el total combinado no debe exceder 2.
+
+## Integración de planning-with-files
+
+La skill `planning-with-files` (instalada en `.opencode/skills/planning-with-files/` + plugin nativo `opencode-planning-with-files`) provee **planificación persistente basada en archivos** para tareas de complejidad suficiente (multi-fase, investigación, implementación con dependencias, auditorías documentales).
+
+### Cuándo usarla
+- **SÍ**: Tareas multi-fase, investigación, implementación con dependencias, auditorías documentales — donde la planificación persistente aporte valor.
+- **NO**: Preguntas simples, edición single-file, lookups rápidos, tareas de bajo alcance.
+
+### Procedimiento general (respetar sin imponer cantidad fija de fases)
+
+1. **Iniciar**: `pwf_init --name=<slug> --mode=gated`  
+   Crea `.planning/YYYY-MM-DD-<slug>/` con 3 archivos obligatorios: `task_plan.md`, `findings.md`, `progress.md`.
+
+2. **Planificar**: Completar `task_plan.md`  
+   - `## Goal` (1 frase)  
+   - `## Phases`: definir las fases necesarias según complejidad y alcance; usar checkboxes y estados `pending|in_progress|complete` conforme al formato validado por la skill (`check-complete.sh --validate`).  
+   - `## Key Questions`, `## Decisions Made`, `## Errors Encountered`.
+
+3. **Ejecutar y registrar**:  
+   - `findings.md`: Hallazgos, decisiones técnicas, issues, recursos (actualizar tras cada descubrimiento — "Regla 2-acciones").  
+   - `progress.md`: Log cronológico, Test Results (tabla comando/esperado/real/status), Error Log, 5-Question Reboot Check al final de sesión.  
+   - Actualizar `task_plan.md` tras cada fase: checkboxes `[x]`, `Status: complete`, `## Next Step`.
+
+4. **Cerrar y archivar**:  
+   - Verificar `pwf_check` → todas las fases definidas en `complete`.  
+   - Generar informe en `docs/audits/` o `docs/informes/` (Plan ≠ Informe; el informe es histórico/evidencia).  
+   - **Archivar solo con autorización explícita del usuario**: `set-active-plan.ps1 -Archive <plan_id> -Yes`. La finalización de fases no autoriza archivado automático. Plan se mueve a `.planning/.archive/`.
+
+### Herramientas nativas verificadas (Plugin OpenCode)
+- `pwf_init` (name, mode=gated|autonomous) — Crea plan  
+- `pwf_status` — Resume plan activo  
+- `pwf_check` — Verifica completitud fases
+
+### Archivos operativos obligatorios (3, no más)
+| Archivo | Propósito | Cuándo actualizar |
+|---------|-----------|-----------------|
+| `task_plan.md` | Fases, Goal, Next Step, Decisions, Errors | Tras cada fase (checkboxes, Status, Next Step) |
+| `findings.md` | Hallazgos, decisiones, issues, recursos | Tras cada descubrimiento (Regla 2-acciones) |
+| `progress.md` | Log, Test Results, Error Log, 5-Question Reboot | Continuo; 5-Question al final de sesión |
+
+### Separación de tipos documentales (invariante)
+| Tipo | Ejemplos | Ubicación | Persistencia |
+|------|----------|-----------|--------------|
+| Normativa | AGENTS.md, FRONTEND.md, BACKEND.md, TESTS.md, ADRs | Raíz / `docs/decisions/` | Permanente |
+| Técnica | ARCHITECTURE.md, DATA_MODEL.md, QUALITY_AND_TESTING.md | `docs/architecture/`, `docs/development/` | Permanente |
+| Planificación operativa | `task_plan.md`, `findings.md`, `progress.md` | `.planning/YYYY-MM-DD-<slug>/` | Temporal, archivable |
+| Informes históricos | `P0_*.md`, `P1_*.md`, `F4-2_*.md` | `docs/audits/`, `docs/informes/` | Permanente, inmutable |
+
+### Invariantes (no negociables)
+- **Plan ≠ Informe**. Plan = operacional/táctico (`.planning/`); Informe = histórico/evidencia (`docs/audits/`).  
+- **No modificar informes históricos** retroactivamente.  
+- **Cambios normativos** (AGENTS.md, FRONTEND.md, TESTS.md, ADRs) requieren autorización usuario (AGENTS.md §14).  
+- **Máximo 2 skills TOTALES por tarea** (incluye planning-with-files si se usa como skill).  
+- **No duplicar** archivos de planificación; un plan por tarea compleja; reusar plan existente si retoma misma tarea.
+
+> **Detalles de scripts, argumentos, formatos y recuperación** (`init-session`, `check-complete`, `set-active-plan`, `resolve-plan-dir`, `session-catchup`, `gate-stop`, `inject-plan`, `ledger-summary`, `skill-hook`) permanecen en la skill especializada (`.opencode/skills/planning-with-files/`). AGENTS.md establece cuándo usar la planificación, sus invariantes y el procedimiento general.
 
 ## Compatibilidad con Ponytail
 Ponytail aplica YAGNI a nivel de código. Pero antes de escribir cualquier
 script nuevo, verificar si el CLI del motor ya cubre la función
 (ver §Prevención de artefactos innecesarios). Si el CLI cubre, no crear script,
 aunque Ponytail sugiera una solución mínima.
+
+**Compatibilidad con planning-with-files:** Ponytail aplica YAGNI a código; planning-with-files a planificación. Usar ambos sin duplicar artefactos.
 
 ## Memoria persistente (Engram)
 - Tras una compactación o reset de contexto: llamar `mem_context` para

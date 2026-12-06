@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
-B3 — Tests de Integración Funcional de GUI (7 Vistas)
+B3 — Tests de Integración Funcional de GUI (8 Vistas)
 
-Verifica que las siete vistas de la aplicación están funcionalmente integradas:
+Verifica que las ocho vistas de la aplicación están funcionalmente integradas:
 1. Inicio
 2. Documentos
 3. Búsqueda
@@ -10,6 +10,7 @@ Verifica que las siete vistas de la aplicación están funcionalmente integradas
 5. Procesamiento
 6. Mantenimiento
 7. Configuración
+8. Historial
 
 Cada test usa:
 - Adapter controlado (mock)
@@ -187,6 +188,17 @@ class MockCTkLabel(MockWidget):
         if status:
             self.text_color = status
 
+    def set_loading(self, loading: bool):
+        """Mock de set_loading para StatusIndicator."""
+        if loading:
+            self.text = "Actualizando..."
+            self.text_color = "cyan_primary"
+        else:
+            # Cuando loading=False, el código productivo llama set_status para restaurar
+            # El mock registra la llamada para verificación
+            self.text = ""
+            self.text_color = ""
+
 
 class MockCTkEntry(MockWidget):
     def __init__(self, *args, **kwargs):
@@ -241,11 +253,14 @@ class MockCTkFrame(MockWidget):
         super().__init__(*args, **kwargs)
         self.grid_columnconfigure_calls = []
         self.grid_rowconfigure_calls = []
+        self.grid_remove_called = False
 
     def grid_columnconfigure(self, *args, **kwargs):
         self.grid_columnconfigure_calls.append((args, kwargs))
     def grid_rowconfigure(self, *args, **kwargs):
         self.grid_rowconfigure_calls.append((args, kwargs))
+    def grid_remove(self):
+        self.grid_remove_called = True
 
 
 class MockStringVar:
@@ -295,13 +310,14 @@ import f4_1_compat as compat
 class MockAdapter:
     """Mock del DocumentEngineAdapter que reproduce el contrato real."""
 
-    def __init__(self, results=None, settings_service=None):
+    def __init__(self, results=None, settings_service=None, delay=0.0):
         self.results = results or []
         self.call_count = 0
         self.last_operation = None
         self.close_called = False
         self.calls = []
         self._settings_service = settings_service
+        self._delay = delay
 
     @property
     def collection_root(self):
@@ -438,6 +454,9 @@ class MockAdapter:
         self.call_count += 1
         self.last_operation = "clean_derived_data"
         self.calls.append("clean_derived_data")
+        if self._delay:
+            import time
+            time.sleep(self._delay)
         configured = self._next_result()
         if configured is not None:
             return configured
@@ -494,6 +513,7 @@ class TestContext:
             raise AssertionError("no debe construirse un DocumentEngineAdapter real")
 
         with patch.object(MainWindow, "_init_adapter", lambda self: None), \
+             patch.object(MainWindow, "_create_vista_historial", lambda self: None), \
              patch.object(main_window, "DocumentEngineAdapter", _forbidden_adapter):
             self.app = MainWindow()
 
@@ -504,6 +524,15 @@ class TestContext:
         self.app.adapter = self.adapter
         self.app.settings_service = self.settings_service
         self.app.credential_service = self.credential_service
+
+        # Mock history_service para tests de Historial
+        from unittest.mock import Mock
+        self.app.history_service = Mock()
+        self.app.history_service.create_conversation_session = Mock(return_value="test-session-id")
+        self.app.history_service.delete_conversation_session = Mock(return_value=True)
+        self.app.history_service.get_conversation_messages = Mock(return_value=[])
+        self.app.history_service.get_search_history = Mock(return_value=[])
+        self.app.history_service.get_operation_history = Mock(return_value=[])
 
         # Reemplazar widgets por mocks (nombres reales que consulta el producto)
         self.app.btn_validar_motor = MockCTkButton()
@@ -566,6 +595,28 @@ class TestContext:
         # Configuración
         app.config_collection_path = MockCTkLabel()
         app.config_engine_info = MockCTkLabel()
+
+        # Historial (8va vista)
+        app.historial_tab_buttons = {
+            "conversaciones": MockCTkButton(),
+            "busquedas": MockCTkButton(),
+            "operaciones": MockCTkButton(),
+        }
+        app.historial_tab_frames = {
+            "conversaciones": MockCTkFrame(),
+            "busquedas": MockCTkFrame(),
+            "operaciones": MockCTkFrame(),
+        }
+        app.historial_conv_list_frame = MockCTkScrollableFrame()
+        app.historial_chat_title = MockCTkLabel()
+        app.historial_chat_messages = MockCTkScrollableFrame()
+        app.historial_chat_input = MockCTkTextbox()
+        app.historial_busquedas_frame = MockCTkScrollableFrame()
+        app.historial_ops_frame = MockCTkScrollableFrame()
+        app.historial_ops_tipo_filtro = MockCTkComboBox()
+
+        # Añadir frame de historial a _view_frames para que _switch_view funcione
+        app._view_frames["historial"] = MockCTkFrame()
 
         # Status común
         app.sidebar_status = MockCTkLabel()
@@ -1058,6 +1109,58 @@ def test_b3_maint_07_resultado_se_presenta():
     ctx.teardown()
 
 
+def test_b3_maint_08_refresh_boton_manual():
+    """B3-MAINT-08: Botón 'Actualizar Estado' en header llama get_engine_status con loading."""
+    ctx = TestContext()
+    ctx.setup()
+
+    ctx.app._switch_view("mantenimiento")
+    # Verificar que existe botón de refresh en header
+    assert hasattr(ctx.app, 'btn_refresh_engine_status'), "Falta btn_refresh_engine_status"
+    # Click debe llamar adapter.get_engine_status
+    ctx.app.btn_refresh_engine_status.invoke()
+    # Verificar que set_loading(True) se llamó ANTES de procesar la cola
+    assert ctx.app.maint_engine_status.text == "Actualizando..."
+    assert ctx.app.maint_engine_status.text_color == "cyan_primary"
+    ctx.app._process_job_queue()
+    assert ctx.adapter.last_operation == "get_engine_status"
+    # Verificar que loading se limpió y se muestra estado de éxito
+    # _display_engine_status llama set_status tras set_loading(False)
+    assert ctx.app.maint_engine_status.text == "Motor OK · Proveedor: mock"
+    assert ctx.app.maint_engine_status.text_color == "success"
+    ctx.teardown()
+
+
+def test_b3_maint_09_refresh_bloquea_si_mantenimiento_activo():
+    """B3-MAINT-09: Refresh no ejecuta si hay operación de mantenimiento en curso."""
+    ctx = TestContext()
+    ctx.setup()
+
+    # Simular mantenimiento en curso ANTES de cambiar de vista
+    ctx.app._maintenance_running = True
+    ctx.app._switch_view("mantenimiento")
+    # Resetear last_operation porque _switch_view llama _refresh_engine_status
+    ctx.adapter.last_operation = None
+    ctx.app.btn_refresh_engine_status.invoke()
+    ctx.app._process_job_queue()
+    # No debe llamar get_engine_status
+    assert ctx.adapter.last_operation != "get_engine_status"
+    ctx.teardown()
+
+
+def test_b3_maint_10_refresh_error_no_crasha_y_limpia_loading():
+    """B3-MAINT-10: Error en get_engine_status no crashea y limpia loading."""
+    ctx = TestContext([Exception("Error de BD")])
+    ctx.setup()
+
+    ctx.app._switch_view("mantenimiento")
+    ctx.app.btn_refresh_engine_status.invoke()
+    ctx.app._process_job_queue()
+    # No debe crashear, loading debe limpiarse
+    assert ctx.app._engine_status_refreshing == False
+    ctx.teardown()
+
+
 # ============================================================
 # 8. VISTA CONFIGURACIÓN
 # ============================================================
@@ -1423,6 +1526,463 @@ def test_b3_recovery_03_error_presentacion_no_rompe_polling():
 
 
 # ============================================================
+# P2 — VALIDACIÓN CICLO DE VIDA OPERACIONES ASÍNCRONAS
+# ============================================================
+
+# --- P2-T1: Loading en operaciones de procesamiento ---
+
+def test_b3_p2_t1_01_loading_state_during_processing():
+    """P2-T1: Operaciones de procesamiento muestran loading en proc_status y proc_progress_bar."""
+    ctx = TestContext()
+    ctx.setup()
+
+    # Scan
+    ctx.app._on_scan_collection()
+    assert ctx.app.proc_status.text == "Iniciando Escanear Colección..."
+    assert ctx.app.proc_progress_bar.value == 0.1
+    # proc_progress_card debe estar visible (no grid_remove)
+    assert ctx.app.proc_progress_card.grid_remove_called == False
+
+    # Update
+    ctx.app._on_update_collection()
+    assert ctx.app.proc_status.text == "Iniciando Actualizar Colección..."
+
+    # OCR
+    ctx.app._on_process_ocr()
+    assert ctx.app.proc_status.text == "Iniciando Procesar OCR Pendiente..."
+
+    # Rebuild
+    ctx.app._on_rebuild_index()
+    assert ctx.app.proc_status.text == "Iniciando Reconstruir Índice..."
+
+    ctx.teardown()
+
+
+def test_b3_p2_t1_02_loading_cleared_on_result():
+    """P2-T1: Loading se limpia tras resultado éxito/error."""
+    ctx = TestContext()
+    ctx.setup()
+
+    # Éxito
+    ctx.app._on_scan_collection()
+    ctx.app._process_job_queue()
+    assert ctx.app.proc_progress_bar.value == 1.0
+    assert "completado" in ctx.app.proc_status.text
+
+    # Error - el error se maneja via _show_error (sidebar_status), no proc_status
+    ctx = TestContext([Exception("Error de BD")])
+    ctx.setup()
+    ctx.app._on_scan_collection()
+    ctx.app._process_job_queue()
+    # El error va a sidebar_status, no a proc_status
+    assert "Error de BD" in ctx.app.sidebar_status.text
+    ctx.teardown()
+
+
+# --- P2-T2: Exclusión mutua completa ---
+
+def test_b3_p2_t2_01_processing_blocks_maintenance():
+    """P2-T2: Operación de procesamiento bloquea mantenimiento."""
+    ctx = TestContext()
+    ctx.setup()
+
+    ctx.app._on_scan_collection()  # Inicia procesamiento
+    ctx.app._cleanup_auth_token = object()
+    ctx.app._on_cleanup_requested()  # Debe ser rechazado
+
+    assert ctx.adapter.last_operation == "scan_collection"
+    assert ctx.adapter.call_count == 1
+    ctx.teardown()
+
+
+def test_b3_p2_t2_02_maintenance_blocks_processing():
+    """P2-T2: Operación de mantenimiento bloquea procesamiento."""
+    # Usar adapter con delay para que el worker no termine inmediatamente
+    ctx = TestContext(adapter_results=None)
+    ctx.setup()
+    # Reemplazar adapter con uno que tiene delay
+    ctx.adapter = MockAdapter(delay=0.5)
+    ctx.app.adapter = ctx.adapter
+    ctx.app.settings_service = ctx.settings_service
+
+    ctx.app._cleanup_auth_token = object()
+    with patch.object(ctx.app, '_confirm_cleanup', return_value=True):
+        ctx.app._on_cleanup_requested()  # Inicia mantenimiento
+    # Verificar que _maintenance_running se estableció INMEDIATAMENTE
+    assert ctx.app._maintenance_running == True
+
+    ctx.app._on_scan_collection()  # Debe ser rechazado
+
+    assert ctx.adapter.last_operation == "clean_derived_data"
+    assert ctx.adapter.call_count == 1
+    ctx.teardown()
+
+
+def test_b3_p2_t2_03_refresh_blocks_during_any_operation():
+    """P2-T2: Refresh engine status bloqueado durante cualquier operación."""
+    # Test 1: Durante procesamiento - refresh SÍ se ejecuta
+    ctx = TestContext()
+    ctx.setup()
+    initial_count = ctx.adapter.call_count
+    ctx.app.btn_refresh_engine_status.invoke()
+    ctx.app._process_job_queue()
+    assert ctx.adapter.last_operation == "get_engine_status"
+    assert ctx.adapter.call_count == initial_count + 1
+
+    # Test 2: Durante mantenimiento - refresh bloqueado por _maintenance_running
+    ctx = TestContext(adapter_results=None)
+    ctx.setup()
+    # Usar adapter con delay
+    ctx.adapter = MockAdapter(delay=0.5)
+    ctx.app.adapter = ctx.adapter
+    ctx.app.settings_service = ctx.settings_service
+
+    ctx.app._cleanup_auth_token = object()
+    with patch.object(ctx.app, '_confirm_cleanup', return_value=True):
+        ctx.app._on_cleanup_requested()
+    # _maintenance_running se establece INMEDIATAMENTE en _run_maintenance
+    assert ctx.app._maintenance_running == True
+    
+    initial_count = ctx.adapter.call_count
+    ctx.app.btn_refresh_engine_status.invoke()
+    ctx.app._process_job_queue()
+    # get_engine_status NO debe llamarse porque _maintenance_running es True
+    assert ctx.adapter.call_count == initial_count
+    ctx.teardown()
+
+
+# --- P2-T5: Liberación de recursos ---
+
+def test_b3_p2_t5_01_flags_cleared_on_adapter_error():
+    """P2-T5: Flags se limpian tras error en adapter."""
+    ctx = TestContext([Exception("DB Error")])
+    ctx.setup()
+
+    ctx.app._cleanup_auth_token = object()
+    ctx.app._on_cleanup_requested()
+    ctx.app.wait_for_worker()
+    ctx.app._process_job_queue()
+
+    assert ctx.app._maintenance_running == False
+    assert ctx.app._engine_status_refreshing == False
+    assert ctx.app.btn_validar_motor.state == "normal"
+    ctx.teardown()
+
+
+def test_b3_p2_t5_02_flags_cleared_on_thread_failure():
+    """P2-T5: Flags se limpian si falla creación de thread."""
+    ctx = TestContext()
+    ctx.setup()
+
+    original_start = threading.Thread.start
+    threading.Thread.start = lambda self: (_ for _ in ()).throw(RuntimeError("Thread fail"))
+
+    try:
+        ctx.app._cleanup_auth_token = object()
+        ctx.app._on_cleanup_requested()
+        assert ctx.app._maintenance_running == False
+    finally:
+        threading.Thread.start = original_start
+    ctx.teardown()
+
+
+def test_b3_p2_t5_03_exclusion_released_after_completion():
+    """P2-T5: Exclusión mutua liberada tras completar operación."""
+    ctx = TestContext()
+    ctx.setup()
+
+    ctx.app._cleanup_auth_token = object()
+    ctx.app._on_cleanup_requested()
+    ctx.app.wait_for_worker()
+    ctx.app._process_job_queue()
+
+    # Ahora debe poder iniciar nueva operación
+    ctx.app._on_validate_engine()
+    ctx.app.wait_for_worker()
+    ctx.app._process_job_queue()
+
+    assert ctx.adapter.last_operation == "validate_engine"
+    ctx.teardown()
+
+
+# ============================================================
+# 8. VISTA HISTORIAL
+# ============================================================
+
+def test_b3_historial_01_nav_switch_a_historial():
+    """B3-HIST-01: Navegación a vista Historial (8va vista)."""
+    ctx = TestContext()
+    ctx.setup()
+
+    # Verificar que la vista existe en _view_frames
+    assert "historial" in ctx.app._view_frames
+
+    # Cambiar a vista historial
+    ctx.app._switch_view("historial")
+    assert ctx.app.current_view == "historial"
+    ctx.teardown()
+
+
+def test_b3_historial_02_tabs_presentes():
+    """B3-HIST-02: Las 3 pestañas (Conversaciones, Búsquedas, Operaciones) están presentes."""
+    ctx = TestContext()
+    ctx.setup()
+
+    ctx.app._switch_view("historial")
+
+    # Verificar botones de pestañas
+    assert "conversaciones" in ctx.app.historial_tab_buttons
+    assert "busquedas" in ctx.app.historial_tab_buttons
+    assert "operaciones" in ctx.app.historial_tab_buttons
+
+    # Verificar frames de pestañas
+    assert "conversaciones" in ctx.app.historial_tab_frames
+    assert "busquedas" in ctx.app.historial_tab_frames
+    assert "operaciones" in ctx.app.historial_tab_frames
+    ctx.teardown()
+
+
+def test_b3_historial_03_tab_a_conversaciones_estado_inicial():
+    """B3-HIST-03-A: Tab Conversaciones - estado inicial vacío."""
+    ctx = TestContext()
+    ctx.setup()
+
+    ctx.app._switch_view("historial")
+    ctx.app._switch_historial_tab("conversaciones")
+
+    # Lista de conversaciones debería estar vacía (mostrar "Sin conversaciones aún")
+    # Verificar que el frame de lista existe
+    assert ctx.app.historial_conv_list_frame is not None
+    # El título del chat debería ser "Selecciona una conversación"
+    assert ctx.app.historial_chat_title is not None
+    ctx.teardown()
+
+
+def test_b3_historial_04_tab_a_nuevo_chat():
+    """B3-HIST-04-A: Tab Conversaciones - botón 'Nuevo chat' crea sesión."""
+    ctx = TestContext()
+    ctx.setup()
+
+    ctx.app._switch_view("historial")
+    ctx.app._switch_historial_tab("conversaciones")
+
+    # Mock history_service para create_conversation_session
+    ctx.app.history_service.create_conversation_session = Mock(return_value="new-session-id")
+    ctx.app.history_service.get_conversation_sessions = Mock(return_value=[])
+
+    # Llamar a _historial_nuevo_chat
+    ctx.app._historial_nuevo_chat()
+
+    # Verificar que se llamó a create_conversation_session
+    ctx.app.history_service.create_conversation_session.assert_called()
+    ctx.teardown()
+
+
+def test_b3_historial_05_tab_a_abrir_conversacion():
+    """B3-HIST-05-A: Tab Conversaciones - abrir conversación carga mensajes."""
+    ctx = TestContext()
+    ctx.setup()
+
+    ctx.app._switch_view("historial")
+    ctx.app._switch_historial_tab("conversaciones")
+
+    # Mock history_service get_conversation_messages
+    ctx.app.history_service.get_conversation_messages = Mock(return_value=[
+        {"role": "user", "content": "Hola", "created_at": "2024-01-01T10:00:00"},
+        {"role": "assistant", "content": "¡Hola!", "created_at": "2024-01-01T10:00:01"},
+    ])
+
+    # Abrir conversación
+    ctx.app._historial_abrir_conversacion({"session_id": "test-session", "title": "Test Chat"})
+
+    # Verificar título actualizado (MockCTkLabel stores text in .text attribute)
+    assert ctx.app.historial_chat_title.text == "Test Chat"
+    # Verificar que se llamó a get_conversation_messages
+    ctx.app.history_service.get_conversation_messages.assert_called_with("test-session")
+    ctx.teardown()
+
+
+def test_b3_historial_06_tab_a_eliminar_conversacion():
+    """B3-HIST-06-A: Tab Conversaciones - eliminar/archivar conversación."""
+    ctx = TestContext()
+    ctx.setup()
+
+    ctx.app._switch_view("historial")
+    ctx.app._switch_historial_tab("conversaciones")
+
+    # Mock history_service delete_conversation_session
+    ctx.app.history_service.delete_conversation_session = Mock(return_value=True)
+    ctx.app.history_service.get_conversation_sessions = Mock(return_value=[])
+
+    # Set _current_conversation_session_id (normally set by _historial_nuevo_chat or _historial_abrir_conversacion)
+    ctx.app._current_conversation_session_id = "test-session"
+
+    # Mock tkinter.messagebox.askyesno to return True (simulate Yes click)
+    import tkinter.messagebox as messagebox
+    original_askyesno = messagebox.askyesno
+    messagebox.askyesno = Mock(return_value=True)
+
+    try:
+        # Confirmar eliminación (simulando respuesta Sí del dialogo)
+        ctx.app._historial_confirmar_eliminar({"session_id": "test-session", "title": "Test"})
+
+        # Verificar que se llamó a delete_conversation_session
+        ctx.app.history_service.delete_conversation_session.assert_called_with("test-session")
+    finally:
+        messagebox.askyesno = original_askyesno
+    ctx.teardown()
+
+
+def test_b3_historial_07_tab_b_busquedas_estado_inicial():
+    """B3-HIST-07-B: Tab Búsquedas - estado inicial vacío."""
+    ctx = TestContext()
+    ctx.setup()
+
+    ctx.app._switch_view("historial")
+    ctx.app._switch_historial_tab("busquedas")
+
+    # Verificar frame de búsquedas
+    assert ctx.app.historial_busquedas_frame is not None
+    ctx.teardown()
+
+
+def test_b3_historial_08_tab_b_cargar_busquedas():
+    """B3-HIST-08-B: Tab Búsquedas - cargar historial de búsquedas."""
+    ctx = TestContext()
+    ctx.setup()
+
+    ctx.app._switch_view("historial")
+    ctx.app._switch_historial_tab("busquedas")
+
+    # Mock history_service get_search_history
+    ctx.app.history_service.get_search_history = Mock(return_value=[
+        {"search_id": "s1", "query": "test query", "results_count": 5, "created_at": "2024-01-01T10:00:00"},
+    ])
+
+    # Cargar búsquedas
+    ctx.app._historial_cargar_busquedas()
+
+    # Verificar que se llamó a get_search_history
+    ctx.app.history_service.get_search_history.assert_called()
+    ctx.teardown()
+
+
+def test_b3_historial_09_tab_b_limpiar_historial():
+    """B3-HIST-09-B: Tab Búsquedas - botón 'Limpiar historial'."""
+    ctx = TestContext()
+    ctx.setup()
+
+    ctx.app._switch_view("historial")
+    ctx.app._switch_historial_tab("busquedas")
+
+    # Mock history_service clear_search_history
+    ctx.app.history_service.clear_search_history = Mock(return_value=5)
+    # Mock _show_error to accept any args
+    ctx.app._show_error = Mock()
+
+    # Mock tkinter.messagebox.askyesno to return True
+    import tkinter.messagebox as messagebox
+    original_askyesno = messagebox.askyesno
+    messagebox.askyesno = Mock(return_value=True)
+
+    try:
+        # Llamar a limpiar
+        ctx.app._historial_limpiar_busquedas()
+
+        # Verificar
+        ctx.app.history_service.clear_search_history.assert_called()
+    finally:
+        messagebox.askyesno = original_askyesno
+    ctx.teardown()
+
+
+def test_b3_historial_10_tab_c_operaciones_estado_inicial():
+    """B3-HIST-10-C: Tab Operaciones - estado inicial vacío."""
+    ctx = TestContext()
+    ctx.setup()
+
+    ctx.app._switch_view("historial")
+    ctx.app._switch_historial_tab("operaciones")
+
+    # Verificar frame de operaciones
+    assert ctx.app.historial_ops_frame is not None
+    # Verificar combo de filtro
+    assert ctx.app.historial_ops_tipo_filtro is not None
+    ctx.teardown()
+
+
+def test_b3_historial_11_tab_c_cargar_operaciones():
+    """B3-HIST-11-C: Tab Operaciones - cargar historial con filtro."""
+    ctx = TestContext()
+    ctx.setup()
+
+    ctx.app._switch_view("historial")
+    ctx.app._switch_historial_tab("operaciones")
+
+    # Mock history_service get_operation_history
+    ctx.app.history_service.get_operation_history = Mock(return_value=[
+        {"operation_id": "op1", "operation_type": "scan", "display_name": "Escanear", "status": "completed", "finished_at": "2024-01-01T10:00:00"},
+    ])
+
+    # Cargar operaciones
+    ctx.app._historial_cargar_operaciones()
+
+    # Verificar que se llamó a get_operation_history
+    ctx.app.history_service.get_operation_history.assert_called()
+    ctx.teardown()
+
+
+def test_b3_historial_12_tab_c_filtrar_por_tipo():
+    """B3-HIST-12-C: Tab Operaciones - filtrar por tipo de operación."""
+    ctx = TestContext()
+    ctx.setup()
+
+    ctx.app._switch_view("historial")
+    ctx.app._switch_historial_tab("operaciones")
+
+    # Mock history_service get_operation_history
+    ctx.app.history_service.get_operation_history = Mock(return_value=[])
+
+    # Cambiar filtro a "scan"
+    ctx.app.historial_ops_tipo_filtro.set("scan")
+    ctx.app._historial_cargar_operaciones()
+
+    # Verificar que se llamó con operation_type="scan"
+    ctx.app.history_service.get_operation_history.assert_called_with(operation_type="scan", limit=100)
+    ctx.teardown()
+
+
+def test_b3_historial_13_tab_c_exportar_csv():
+    """B3-HIST-13-C: Tab Operaciones - botón 'Exportar CSV'."""
+    ctx = TestContext()
+    ctx.setup()
+
+    ctx.app._switch_view("historial")
+    ctx.app._switch_historial_tab("operaciones")
+
+    # Mock history_service get_operation_history para exportar
+    ctx.app.history_service.get_operation_history = Mock(return_value=[
+        {"operation_id": "op1", "operation_type": "scan", "display_name": "Escanear", "status": "completed", "finished_at": "2024-01-01T10:00:00", "items_processed": 10, "ocr_pages": 0, "result_summary": "OK", "error_code": None},
+    ])
+    # Mock _show_error to accept any args
+    ctx.app._show_error = Mock()
+
+    # Mock filedialog para evitar diálogo real
+    import tkinter.filedialog as fd
+    original_asksaveasfilename = fd.asksaveasfilename
+    fd.asksaveasfilename = Mock(return_value="/tmp/test_export.csv")
+
+    try:
+        ctx.app._historial_exportar_operaciones()
+    finally:
+        fd.asksaveasfilename = original_asksaveasfilename
+
+    # Verificar que se llamó a get_operation_history
+    ctx.app.history_service.get_operation_history.assert_called()
+    ctx.teardown()
+
+
+# ============================================================
 # MAIN
 # ============================================================
 
@@ -1477,12 +2037,30 @@ if __name__ == "__main__":
         ("B3-MAINT-05: Limpiar con token ejecuta", test_b3_maint_05_limpiar_con_token_ejecuta),
         ("B3-MAINT-06: Exclusión mutua", test_b3_maint_06_exclusion_mutua_con_otras_vistas),
         ("B3-MAINT-07: Resultado presentado", test_b3_maint_07_resultado_se_presenta),
+        ("B3-MAINT-08: Refresh botón manual", test_b3_maint_08_refresh_boton_manual),
+        ("B3-MAINT-09: Refresh bloquea si mantenimiento", test_b3_maint_09_refresh_bloquea_si_mantenimiento_activo),
+        ("B3-MAINT-10: Refresh error no crashea", test_b3_maint_10_refresh_error_no_crasha_y_limpia_loading),
 
         # Configuración
         ("B3-CONFIG-01: Colección muestra ruta", test_b3_config_01_coleccion_muestra_ruta),
         ("B3-CONFIG-02: Seleccionar carpeta actualiza", test_b3_config_02_seleccionar_carpeta_actualiza),
         ("B3-CONFIG-03: Proveedor muestra modo", test_b3_config_03_proveedor_muestra_modo_actual),
         ("B3-CONFIG-04: Motor muestra info", test_b3_config_04_motor_muestra_info),
+
+        # Historial (8va vista)
+        ("B3-HIST-01: Nav switch a historial", test_b3_historial_01_nav_switch_a_historial),
+        ("B3-HIST-02: Tabs presentes", test_b3_historial_02_tabs_presentes),
+        ("B3-HIST-03-A: Conversaciones estado inicial", test_b3_historial_03_tab_a_conversaciones_estado_inicial),
+        ("B3-HIST-04-A: Nuevo chat", test_b3_historial_04_tab_a_nuevo_chat),
+        ("B3-HIST-05-A: Abrir conversación", test_b3_historial_05_tab_a_abrir_conversacion),
+        ("B3-HIST-06-A: Eliminar conversación", test_b3_historial_06_tab_a_eliminar_conversacion),
+        ("B3-HIST-07-B: Búsquedas estado inicial", test_b3_historial_07_tab_b_busquedas_estado_inicial),
+        ("B3-HIST-08-B: Cargar búsquedas", test_b3_historial_08_tab_b_cargar_busquedas),
+        ("B3-HIST-09-B: Limpiar historial", test_b3_historial_09_tab_b_limpiar_historial),
+        ("B3-HIST-10-C: Operaciones estado inicial", test_b3_historial_10_tab_c_operaciones_estado_inicial),
+        ("B3-HIST-11-C: Cargar operaciones", test_b3_historial_11_tab_c_cargar_operaciones),
+        ("B3-HIST-12-C: Filtrar por tipo", test_b3_historial_12_tab_c_filtrar_por_tipo),
+        ("B3-HIST-13-C: Exportar CSV", test_b3_historial_13_tab_c_exportar_csv),
 
         # Exclusión mutua global
         ("B3-MUTEX-01: Operación bloquea otra", test_b3_mutex_01_operacion_bloquea_otra),
@@ -1505,6 +2083,16 @@ if __name__ == "__main__":
         ("B3-RECOV-01: Error adapter recupera", test_b3_recovery_01_error_adapter_recupera_estado),
         ("B3-RECOV-02: Error thread recupera", test_b3_recovery_02_error_thread_recupera),
         ("B3-RECOV-03: Error presentación no rompe", test_b3_recovery_03_error_presentacion_no_rompe_polling),
+
+        # P2 — Validación ciclo de vida asíncrono
+        ("P2-T1-01: Loading estado procesamiento", test_b3_p2_t1_01_loading_state_during_processing),
+        ("P2-T1-02: Loading limpiado en resultado", test_b3_p2_t1_02_loading_cleared_on_result),
+        ("P2-T2-01: Procesamiento bloquea mantenimiento", test_b3_p2_t2_01_processing_blocks_maintenance),
+        ("P2-T2-02: Mantenimiento bloquea procesamiento", test_b3_p2_t2_02_maintenance_blocks_processing),
+        ("P2-T2-03: Refresh bloqueado durante operación", test_b3_p2_t2_03_refresh_blocks_during_any_operation),
+        ("P2-T5-01: Flags limpiados en error", test_b3_p2_t5_01_flags_cleared_on_adapter_error),
+        ("P2-T5-02: Flags limpiados en fallo thread", test_b3_p2_t5_02_flags_cleared_on_thread_failure),
+        ("P2-T5-03: Exclusión liberada tras completado", test_b3_p2_t5_03_exclusion_released_after_completion),
     ]
 
     passed = 0

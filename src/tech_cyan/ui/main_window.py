@@ -324,6 +324,7 @@ class MainWindow(ctk.CTk):
             ("procesamiento", "⚙️  Procesamiento", self._show_procesamiento),
             ("mantenimiento", "🛠️  Mantenimiento", self._show_mantenimiento),
             ("configuracion", "⚙️  Configuración", self._show_configuracion),
+            ("historial", "🕘  Historial", self._show_historial),
         ]
 
         for i, (key, text, cmd) in enumerate(nav_items):
@@ -349,6 +350,7 @@ class MainWindow(ctk.CTk):
         self._create_vista_procesamiento()
         self._create_vista_mantenimiento()
         self._create_vista_configuracion()
+        self._create_vista_historial()
 
         # Mostrar vista inicial
         self._switch_view("inicio")
@@ -694,6 +696,121 @@ class MainWindow(ctk.CTk):
         self.config_engine_info.grid(row=1, column=1, padx=(0, 20), sticky="w")
         ModernButton(engine_card, text="Ver estado completo", variant="secondary", command=lambda: self._switch_view("mantenimiento"), width=160).grid(row=2, column=1, padx=(0, 20), pady=(0, 16), sticky="w")
 
+    def _create_vista_historial(self):
+        """Crea la vista de Historial con 3 pestañas: Conversaciones, Búsquedas, Operaciones."""
+        frame = ctk.CTkFrame(self.content_frame, fg_color="transparent")
+        frame.grid_columnconfigure(0, weight=1)
+        frame.grid_rowconfigure(1, weight=1)
+        self._view_frames["historial"] = frame
+
+        # Tab buttons
+        tab_bar = ctk.CTkFrame(frame, fg_color="transparent")
+        tab_bar.grid(row=0, column=0, sticky="ew", pady=(0, 12))
+        tab_bar.grid_columnconfigure((0, 1, 2), weight=1)
+
+        self.historial_tab_buttons = {}
+        self.historial_tab_frames = {}
+        for i, (key, label) in enumerate([("conversaciones", "💬 Conversaciones"), ("busquedas", "🔍 Búsquedas"), ("operaciones", "⚙️ Operaciones")]):
+            btn = ModernButton(tab_bar, text=label, variant="secondary", command=lambda k=key: self._switch_historial_tab(k))
+            btn.grid(row=0, column=i, sticky="ew", padx=2)
+            self.historial_tab_buttons[key] = btn
+            sub = ctk.CTkFrame(frame, fg_color="transparent")
+            sub.grid_columnconfigure(0, weight=1)
+            sub.grid_rowconfigure(0, weight=1)
+            self.historial_tab_frames[key] = sub
+
+        self._switch_historial_tab("conversaciones")
+        self._build_historial_conversaciones()
+        self._build_historial_busquedas()
+        self._build_historial_operaciones()
+
+    def _switch_historial_tab(self, tab_key: str):
+        """Cambia entre las pestañas del historial."""
+        for key, btn in self.historial_tab_buttons.items():
+            btn.configure(fg_color=COLORS["cyan_primary"] if key == tab_key else COLORS["bg_card"])
+        for key, sub in self.historial_tab_frames.items():
+            if key == tab_key:
+                sub.grid(row=1, column=0, sticky="nsew")
+            else:
+                sub.grid_remove()
+
+    def _build_historial_conversaciones(self):
+        frame = self.historial_tab_frames["conversaciones"]
+        frame.grid_columnconfigure(0, weight=1)
+        frame.grid_rowconfigure(1, weight=1)
+
+        # Toolbar
+        toolbar = ctk.CTkFrame(frame, fg_color="transparent")
+        toolbar.grid(row=0, column=0, sticky="ew", pady=(0, 12))
+        toolbar.grid_columnconfigure(1, weight=1)
+        ctk.CTkLabel(toolbar, text="Conversaciones", font=self.FONTS["view_title"], text_color=COLORS["text_primary"]).pack(side="left")
+        actions = ctk.CTkFrame(toolbar, fg_color="transparent")
+        actions.pack(side="right")
+        ModernButton(actions, text="➕ Nuevo chat", variant="primary", command=self._historial_nuevo_chat).pack(side="left", padx=4)
+        ModernButton(actions, text="🗑️ Eliminar", variant="destructive", command=self._historial_confirmar_eliminar, width=100).pack(side="left", padx=4)
+
+        # Left: lista de conversaciones
+        left = ctk.CTkScrollableFrame(frame, fg_color=COLORS["bg_secondary"], border_width=1, border_color=COLORS["border"], corner_radius=10)
+        left.grid(row=1, column=0, sticky="nsew")
+        left.grid_columnconfigure(0, weight=1)
+        self.historial_conv_list_frame = left
+
+        # Right: chat
+        right = ctk.CTkFrame(frame, fg_color=COLORS["bg_primary"])
+        right.grid(row=1, column=0, sticky="nsew")
+        right.grid_columnconfigure(0, weight=1)
+        right.grid_rowconfigure(1, weight=1)
+        chat_header = ctk.CTkFrame(right, fg_color="transparent")
+        chat_header.grid(row=0, column=0, sticky="ew", pady=(0, 12))
+        chat_header.grid_columnconfigure(0, weight=1)
+        self.historial_chat_title = ctk.CTkLabel(chat_header, text="Selecciona una conversación", font=self.FONTS["card_title"], text_color=COLORS["text_primary"])
+        self.historial_chat_title.grid(row=0, column=0, sticky="w")
+        self.historial_chat_messages = ctk.CTkScrollableFrame(right, fg_color=COLORS["bg_primary"], border_width=0)
+        self.historial_chat_messages.grid(row=1, column=0, sticky="nsew", padx=16, pady=(0, 12))
+        self.historial_chat_messages.grid_columnconfigure(0, weight=1)
+        chat_input = ctk.CTkFrame(right, fg_color="transparent")
+        chat_input.grid(row=2, column=0, sticky="ew", pady=(0, 12))
+        chat_input.grid_columnconfigure(0, weight=1)
+        self.historial_chat_input = ctk.CTkTextbox(chat_input, height=80, font=self.FONTS["body"], fg_color=COLORS["bg_card"], text_color=COLORS["text_primary"], border_width=1, border_color=COLORS["border"])
+        self.historial_chat_input.grid(row=0, column=0, sticky="ew", padx=(0, 12))
+        self.historial_chat_input.bind("<Return>", lambda e: self._historial_enviar_mensaje() if not (e.state & 0x1) else None)
+        self.historial_chat_input.bind("<Shift-Return>", lambda e: None)
+        ModernButton(chat_input, text="Enviar", variant="primary", command=self._historial_enviar_mensaje, width=100).grid(row=0, column=1, padx=(8, 0))
+
+        self._historial_cargar_conversaciones()
+
+    def _build_historial_busquedas(self):
+        frame = self.historial_tab_frames["busquedas"]
+        frame.grid_columnconfigure(0, weight=1)
+        frame.grid_rowconfigure(1, weight=1)
+        toolbar = ctk.CTkFrame(frame, fg_color="transparent")
+        toolbar.grid(row=0, column=0, sticky="ew", pady=(0, 12))
+        ctk.CTkLabel(toolbar, text="Historial de Búsquedas", font=self.FONTS["view_title"], text_color=COLORS["text_primary"]).pack(side="left")
+        ModernButton(toolbar, text="🗑️ Limpiar historial", variant="destructive", command=self._historial_limpiar_busquedas, width=160).pack(side="right", padx=4)
+        self.historial_busquedas_frame = ctk.CTkScrollableFrame(frame, fg_color=COLORS["bg_secondary"], border_width=1, border_color=COLORS["border"], corner_radius=10)
+        self.historial_busquedas_frame.grid(row=1, column=0, sticky="nsew")
+        self.historial_busquedas_frame.grid_columnconfigure(0, weight=1)
+        self._historial_cargar_busquedas()
+
+    def _build_historial_operaciones(self):
+        frame = self.historial_tab_frames["operaciones"]
+        frame.grid_columnconfigure(0, weight=1)
+        frame.grid_rowconfigure(1, weight=1)
+        toolbar = ctk.CTkFrame(frame, fg_color="transparent")
+        toolbar.grid(row=0, column=0, sticky="ew", pady=(0, 12))
+        ctk.CTkLabel(toolbar, text="Historial de Operaciones", font=self.FONTS["view_title"], text_color=COLORS["text_primary"]).grid(row=0, column=0, sticky="w")
+        filtros = ctk.CTkFrame(toolbar, fg_color="transparent")
+        filtros.grid(row=0, column=1, sticky="e")
+        ctk.CTkLabel(filtros, text="Filtrar:", font=self.FONTS["body_small"], text_color=COLORS["text_secondary"]).pack(side="left", padx=4)
+        self.historial_ops_tipo_filtro = ctk.CTkComboBox(filtros, values=["Todas", "scan", "update", "ocr", "rebuild", "validate", "reindex", "clean"], width=140, font=self.FONTS["body_small"], command=lambda _: self._historial_cargar_operaciones())
+        self.historial_ops_tipo_filtro.set("Todas")
+        self.historial_ops_tipo_filtro.pack(side="left", padx=4)
+        ModernButton(filtros, text="📥 Exportar CSV", variant="secondary", command=self._historial_exportar_operaciones, width=140).pack(side="left", padx=4)
+        self.historial_ops_frame = ctk.CTkScrollableFrame(frame, fg_color=COLORS["bg_secondary"], border_width=1, border_color=COLORS["border"], corner_radius=10)
+        self.historial_ops_frame.grid(row=1, column=0, sticky="nsew")
+        self.historial_ops_frame.grid_columnconfigure(0, weight=1)
+        self._historial_cargar_operaciones()
+
     # ─── Navegación ───
     def _switch_view(self, view_name: str):
         # Ocultar todas
@@ -727,6 +844,7 @@ class MainWindow(ctk.CTk):
     def _show_procesamiento(self): self._switch_view("procesamiento")
     def _show_mantenimiento(self): self._switch_view("mantenimiento")
     def _show_configuracion(self): self._switch_view("configuracion")
+    def _show_historial(self): self._switch_view("historial")
 
     # ─── Carga inicial ───
     def _load_initial_data(self):
@@ -1863,6 +1981,304 @@ class MainWindow(ctk.CTk):
             self.destroy()
         except Exception as e:
             logging.getLogger(__name__).error("destroy() falló: %s", e)
+
+    # ============================================================
+    # HISTORIAL — Event Handlers
+    # ============================================================
+
+    # --- Conversaciones ---
+    def _historial_cargar_conversaciones(self):
+        for widget in self.historial_conv_list_frame.winfo_children():
+            widget.destroy()
+        sessions = self.history_service.get_conversation_sessions(include_archived=False)
+        if not sessions:
+            empty = ctk.CTkLabel(self.historial_conv_list_frame, text="Sin conversaciones aún", font=self.FONTS["body"], text_color=COLORS["text_secondary"])
+            empty.grid(row=0, column=0, padx=20, pady=40)
+            return
+        for i, session in enumerate(sessions):
+            self._crear_conversacion_item(session, i)
+
+    def _crear_conversacion_item(self, session: dict, index: int):
+        card = ModernCard(self.historial_conv_list_frame)
+        card.grid(row=index, column=0, sticky="ew", padx=8, pady=4)
+        card.grid_columnconfigure(1, weight=1)
+        title = session.get("title", "Sin título")
+        ctk.CTkLabel(card, text=title, font=self.FONTS["body"], text_color=COLORS["text_primary"], anchor="w").grid(row=0, column=0, padx=12, pady=(10, 2), sticky="w")
+        updated = session.get("updated_at", "")[:16].replace("T", " ")
+        count = session.get("message_count", 0)
+        provider = session.get("provider_mode", "mock")
+        meta_text = f"{updated} · {count} msg · {provider}"
+        ctk.CTkLabel(card, text=meta_text, font=self.FONTS["body_small"], text_color=COLORS["text_secondary"], anchor="w").grid(row=1, column=0, padx=12, pady=(0, 10), sticky="w")
+        btn_frame = ctk.CTkFrame(card, fg_color="transparent")
+        btn_frame.grid(row=0, column=1, rowspan=2, padx=8, sticky="e")
+        ModernButton(btn_frame, text="Abrir", variant="ghost", width=70, command=lambda s=session: self._historial_abrir_conversacion(s)).pack(side="left", padx=2)
+        ModernButton(btn_frame, text="🗑️", variant="ghost", width=30, command=lambda s=session: self._historial_confirmar_eliminar(s)).pack(side="left", padx=2)
+
+    def _historial_abrir_conversacion(self, session: dict):
+        session_id = session["session_id"]
+        self._current_conversation_session_id = session["session_id"]
+        self.historial_chat_title.configure(text=session.get("title", "Conversación"))
+        self.historial_chat_title.configure(text_color=COLORS["text_primary"])
+        self._historial_cargar_mensajes(session["session_id"])
+
+    def _historial_cargar_mensajes(self, session_id: str):
+        for widget in self.historial_chat_messages.winfo_children():
+            widget.destroy()
+        messages = self.history_service.get_conversation_messages(session_id)
+        if not messages:
+            empty = ctk.CTkLabel(self.historial_chat_messages, text="Sin mensajes aún", font=self.FONTS["body"], text_color=COLORS["text_secondary"])
+            empty.grid(row=0, column=0, padx=20, pady=40)
+            return
+        for i, msg in enumerate(messages):
+            self._crear_mensaje_burbuja(msg, i)
+
+    def _crear_mensaje_burbuja(self, msg: dict, index: int):
+        role = msg.get("role", "user")
+        content = msg.get("content", "")
+        created_at = msg.get("created_at", "")[:16].replace("T", " ")
+        bubble_frame = ctk.CTkFrame(self.historial_chat_messages, fg_color=COLORS["cyan_primary"] if role == "assistant" else COLORS["bg_card"], corner_radius=12)
+        bubble_frame.grid(row=index, column=0, sticky="ew", padx=12, pady=6)
+        bubble_frame.grid_columnconfigure(0, weight=1)
+        align = "e" if role == "assistant" else "w"
+        bubble_frame.grid(sticky=align)
+        header = ctk.CTkFrame(bubble_frame, fg_color="transparent")
+        header.grid(row=0, column=0, sticky="ew", padx=12, pady=(8, 2))
+        header.grid_columnconfigure(0, weight=1)
+        role_text = "🤖 Asistente" if role == "assistant" else "👤 Usuario"
+        ctk.CTkLabel(header, text=f"{role_text} · {created_at}", font=self.FONTS["body_small"], text_color=COLORS["text_secondary"]).pack(anchor="w")
+        ctk.CTkLabel(bubble_frame, text=content, font=self.FONTS["body"], text_color=COLORS["text_primary"], wraplength=400, justify="left").grid(row=1, column=0, padx=12, pady=(0, 8), sticky="w")
+        evidence = msg.get("evidence_json")
+        if role == "assistant" and evidence:
+            try:
+                evidence_data = json.loads(evidence)
+                if evidence_data:
+                    ev_frame = ctk.CTkFrame(bubble_frame, fg_color=COLORS["bg_card"], corner_radius=8)
+                    ev_frame.grid(row=2, column=0, sticky="ew", padx=12, pady=(0, 8))
+                    ev_frame.grid_columnconfigure(0, weight=1)
+                    ctk.CTkLabel(ev_frame, text="📎 Evidencia", font=self.FONTS["label"], text_color=COLORS["cyan_primary"]).grid(row=0, column=0, padx=12, pady=(8, 4), sticky="w")
+                    for i, ev in enumerate(evidence_data[:3]):
+                        text = ev.get("text", "")[:200]
+                        refs = ev.get("refs", [])
+                        ref_text = ", ".join([f"{r.get('filename', '')} p.{r.get('page', '')}" for r in refs])
+                        ctk.CTkLabel(ev_frame, text=f"  [{ev.get('id', '?')}] {text}... ({ref_text})", font=self.FONTS["body_small"], text_color=COLORS["text_secondary"], wraplength=400, justify="left").grid(row=i+1, column=0, padx=12, pady=2, sticky="w")
+                    if len(evidence_data) > 3:
+                        ctk.CTkLabel(ev_frame, text=f"  ... y {len(evidence_data) - 3} más", font=self.FONTS["body_small"], text_color=COLORS["text_muted"]).grid(row=4, column=0, padx=12, pady=(0, 8), sticky="w")
+            except Exception:
+                pass
+
+    def _historial_nuevo_chat(self):
+        provider = self.provider_var.get() if hasattr(self, "provider_var") else "mock"
+        self._current_conversation_session_id = self.history_service.create_conversation_session(
+            title="Nueva conversación",
+            provider_mode=provider
+        )
+        self._historial_cargar_conversaciones()
+        self._historial_abrir_conversacion({"session_id": self._current_conversation_session_id, "title": "Nueva conversación"})
+
+    def _historial_confirmar_eliminar(self, session: dict):
+        import tkinter.messagebox as messagebox
+        if messagebox.askyesno("Eliminar conversación", f"¿Eliminar '{session.get('title', 'sin título')}'?\nEsta acción no se puede deshacer."):
+            self.history_service.delete_conversation_session(session["session_id"])
+            self._historial_cargar_conversaciones()
+            if self._current_conversation_session_id == session["session_id"]:
+                self._current_conversation_session_id = None
+                self.historial_chat_title.configure(text="Selecciona una conversación")
+                for widget in self.historial_chat_messages.winfo_children():
+                    widget.destroy()
+
+    def _historial_enviar_mensaje(self):
+        text = self.historial_chat_input.get("1.0", "end").strip()
+        if not text or not self._current_conversation_session_id:
+            return
+        provider = self.provider_var.get() if hasattr(self, "provider_var") else "mock"
+        session_id = self._current_conversation_session_id
+        self.history_service.add_conversation_message(
+            session_id=session_id, role="user", content=text,
+            evidence_json=None, citations_json=None,
+            provider_mode=provider, warnings_json=None, tokens_used=None
+        )
+        self._crear_mensaje_burbuja({"role": "user", "content": text, "created_at": __import__("datetime").datetime.now().isoformat()}, len(self.historial_chat_messages.winfo_children()))
+        self.historial_chat_input.delete("1.0", "end")
+        def _ask():
+            try:
+                result = self.adapter.ask_document_question(session_id, text, provider)
+                self._job_queue.put(("historial_ask_result", (session_id, text, result)))
+            except Exception as e:
+                self._job_queue.put(("historial_ask_error", (session_id, str(e))))
+        import threading
+        threading.Thread(target=_ask, daemon=True).start()
+        self._crear_mensaje_burbuja({"role": "assistant", "content": "⏳ Pensando...", "created_at": __import__("datetime").datetime.now().isoformat()}, len(self.historial_chat_messages.winfo_children()))
+
+    def _historial_enviar_mensaje_event(self, event=None):
+        if event and (event.state & 0x1):
+            return
+        self._historial_enviar_mensaje()
+        return "break"
+
+    # --- Búsquedas ---
+    def _historial_cargar_busquedas(self):
+        for widget in self.historial_busquedas_frame.winfo_children():
+            widget.destroy()
+        searches = self.history_service.get_search_history(limit=100)
+        if not searches:
+            empty = ctk.CTkLabel(self.historial_busquedas_frame, text="Sin búsquedas aún", font=self.FONTS["body"], text_color=COLORS["text_secondary"])
+            empty.grid(row=0, column=0, padx=20, pady=40)
+            return
+        for i, search in enumerate(searches):
+            self._crear_busqueda_item(search, i)
+
+    def _crear_busqueda_item(self, search: dict, index: int):
+        card = ModernCard(self.historial_busquedas_frame)
+        card.grid(row=index, column=0, sticky="ew", padx=8, pady=4)
+        card.grid_columnconfigure(1, weight=1)
+        query = search.get("query", "")
+        count = search.get("results_count", 0)
+        created = search.get("created_at", "")[:16].replace("T", " ")
+        clicked = search.get("clicked_doc_id")
+        ctk.CTkLabel(card, text=f"{query}", font=self.FONTS["body"], text_color=COLORS["text_primary"], anchor="w", wraplength=400).grid(row=0, column=0, padx=12, pady=(10, 2), sticky="w")
+        meta = f"{created} · {count} resultados" + (f" · Abierto: {clicked}" if clicked else "")
+        ctk.CTkLabel(card, text=meta, font=self.FONTS["body_small"], text_color=COLORS["text_secondary"], anchor="w").grid(row=1, column=0, padx=12, pady=(0, 10), sticky="w")
+        btn_frame = ctk.CTkFrame(card, fg_color="transparent")
+        btn_frame.grid(row=0, column=1, rowspan=2, padx=8, sticky="e")
+        ModernButton(btn_frame, text="Repetir", variant="ghost", width=70, command=lambda s=search: self._historial_repetir_busqueda(s)).pack(side="left", padx=2)
+        ModernButton(btn_frame, text="Abrir", variant="ghost", width=70, command=lambda s=search: self._historial_abrir_resultado(s)).pack(side="left", padx=2)
+        ModernButton(btn_frame, text="🗑️", variant="ghost", width=30, command=lambda s=search: self._historial_confirmar_eliminar_busqueda(s)).pack(side="left", padx=2)
+
+    def _historial_repetir_busqueda(self, search: dict):
+        self._switch_view("busqueda")
+        self.search_entry.delete(0, "end")
+        self.search_entry.insert(0, search.get("query", ""))
+        self._on_search()
+
+    def _historial_abrir_resultado(self, search: dict):
+        doc_id = search.get("clicked_doc_id")
+        if doc_id:
+            self._switch_view("documentos")
+            self._refresh_documents()
+
+    def _historial_confirmar_eliminar_busqueda(self, search: dict):
+        import tkinter.messagebox as messagebox
+        if messagebox.askyesno("Eliminar búsqueda", f"¿Eliminar búsqueda '{search.get('query', '')[:50]}'?"):
+            self.history_service.delete_search_history(search["search_id"])
+            self._historial_cargar_busquedas()
+
+    def _historial_limpiar_busquedas(self):
+        import tkinter.messagebox as messagebox
+        if messagebox.askyesno("Limpiar historial", "¿Eliminar todo el historial de búsquedas? Esta acción no se puede deshacer."):
+            count = self.history_service.clear_search_history()
+            self._historial_cargar_busquedas()
+            self._show_error(f"Se eliminaron {count} búsquedas", "success")
+
+    # --- Operaciones ---
+    def _historial_cargar_operaciones(self):
+        for widget in self.historial_ops_frame.winfo_children():
+            widget.destroy()
+        tipo_filtro = self.historial_ops_tipo_filtro.get()
+        tipo = None if tipo_filtro == "Todas" else tipo_filtro
+        ops = self.history_service.get_operation_history(operation_type=tipo, limit=100)
+        if not ops:
+            empty = ctk.CTkLabel(self.historial_ops_frame, text="Sin operaciones aún", font=self.FONTS["body"], text_color=COLORS["text_secondary"])
+            empty.grid(row=0, column=0, padx=20, pady=40)
+            return
+        for i, op in enumerate(ops):
+            self._crear_operacion_item(op, i)
+
+    def _crear_operacion_item(self, op: dict, index: int):
+        card = ModernCard(self.historial_ops_frame)
+        card.grid(row=index, column=0, sticky="ew", padx=8, pady=4)
+        card.grid_columnconfigure(1, weight=1)
+        display = op.get("display_name", "")
+        op_type = op.get("operation_type", "")
+        status = op.get("status", "")
+        finished = op.get("finished_at", "")[:16].replace("T", " ") if op.get("finished_at") else "En curso"
+        items = op.get("items_processed", 0)
+        ocr = op.get("ocr_pages", 0)
+        ctk.CTkLabel(card, text=f"{display}", font=self.FONTS["body"], text_color=COLORS["text_primary"], anchor="w").grid(row=0, column=0, padx=12, pady=(10, 2), sticky="w")
+        meta = f"{op_type} · {status} · {finished} · Items: {items}"
+        if ocr > 0:
+            meta += f" · OCR: {ocr}"
+        ctk.CTkLabel(card, text=meta, font=self.FONTS["body_small"], text_color=COLORS["text_secondary"], anchor="w").grid(row=1, column=0, padx=12, pady=(0, 10), sticky="w")
+        btn_frame = ctk.CTkFrame(card, fg_color="transparent")
+        btn_frame.grid(row=0, column=1, rowspan=2, padx=8, sticky="e")
+        ModernButton(btn_frame, text="Detalle", variant="ghost", width=70, command=lambda o=op: self._historial_mostrar_detalle_operacion(o)).pack(side="left", padx=2)
+        ModernButton(btn_frame, text="🗑️", variant="ghost", width=30, command=lambda o=op: self._historial_confirmar_eliminar_operacion(o)).pack(side="left", padx=2)
+
+    def _historial_mostrar_detalle_operacion(self, op: dict):
+        dialog = ctk.CTkToplevel(self)
+        dialog.title(f"Detalle: {op.get('display_name', 'Operación')}")
+        dialog.geometry("600x500")
+        dialog.transient(self)
+        dialog.grab_set()
+        text = ctk.CTkTextbox(dialog, font=self.FONTS["body_small"], fg_color=COLORS["bg_primary"])
+        text.pack(fill="both", expand=True, padx=16, pady=16)
+        detail_lines = [
+            f"ID: {op.get('operation_id', '')}",
+            f"Tipo: {op.get('operation_type', '')}",
+            f"Nombre: {op.get('display_name', '')}",
+            f"Estado: {op.get('status', '')}",
+            f"Iniciado: {op.get('started_at', '')}",
+            f"Finalizado: {op.get('finished_at', 'En curso')}",
+            f"Duración: {op.get('duration_seconds', 0):.1f}s" if op.get('duration_seconds') else "Duración: N/A",
+            f"Items procesados: {op.get('items_processed', 0)}",
+            f"Páginas OCR: {op.get('ocr_pages', 0)}",
+            f"Resumen: {op.get('result_summary', '')}",
+            f"Código error: {op.get('error_code', 'N/A')}",
+        ]
+        warnings = op.get("warnings_json")
+        if warnings:
+            import json
+            w = json.loads(warnings)
+            if w:
+                detail_lines.append("Avisos:")
+                for warning in w:
+                    detail_lines.append(f"  - {warning}")
+        errors = op.get("errors_json")
+        if errors:
+            import json
+            e = json.loads(errors)
+            if e:
+                detail_lines.append("Errores:")
+                for error in e:
+                    detail_lines.append(f"  - {error}")
+        text.insert("1.0", "\n".join(detail_lines))
+        text.configure(state="disabled")
+
+    def _historial_confirmar_eliminar_operacion(self, op: dict):
+        import tkinter.messagebox as messagebox
+        if messagebox.askyesno("Eliminar operación", f"¿Eliminar registro de '{op.get('display_name', '')}'?"):
+            pass
+
+    def _historial_exportar_operaciones(self):
+        ops = self.history_service.get_operation_history(limit=1000)
+        if not ops:
+            self._show_error("No hay operaciones para exportar")
+            return
+        import csv
+        from tkinter import filedialog
+        path = filedialog.asksaveasfilename(
+            defaultextension=".csv",
+            filetypes=[("CSV", "*.csv")],
+            title="Exportar historial de operaciones"
+        )
+        if not path:
+            return
+        try:
+            with open(path, "w", newline="", encoding="utf-8") as f:
+                writer = csv.writer(f)
+                writer.writerow(["ID", "Tipo", "Nombre", "Inicio", "Fin", "Duración(s)", "Estado", "Items", "OCR", "Avisos", "Errores", "Código Error"])
+                for op in ops:
+                    import json
+                    warnings = json.loads(op.get("warnings_json", "[]")) if op.get("warnings_json") else []
+                    errors = json.loads(op.get("errors_json", "[]")) if op.get("errors_json") else []
+                    writer.writerow([
+                        op.get("operation_id", ""), op.get("operation_type", ""), op.get("display_name", ""),
+                        op.get("started_at", ""), op.get("finished_at", ""), op.get("duration_seconds", ""),
+                        op.get("status", ""), op.get("items_processed", 0), op.get("ocr_pages", 0),
+                        "; ".join(warnings), "; ".join(errors), op.get("error_code", "")
+                    ])
+            self._show_error(f"Exportado a {path}", "success")
+        except Exception as e:
+            self._show_error(f"Error exportando: {e}")
 
 
 def main():
