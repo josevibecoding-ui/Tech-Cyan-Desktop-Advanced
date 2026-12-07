@@ -1623,18 +1623,27 @@ class DocumentEngineAdapter:
         La autorización es un estado separado de la disponibilidad de credenciales.
         Requiere que el usuario haya dado consentimiento explícito vía UI o CLI.
         """
+        from tech_cyan.logging_setup import operation_log
         import os as _os
         # 1. Variable de entorno TCDA_AI_API_KEY + flag --yes (solo CLI, ver cmd_ask)
         #    En GUI, la autorización se gestiona vía SettingsService.
         # 2. SettingsService: autorización explícita del usuario (A9)
-        if self._settings_service is not None:
-            try:
-                return self._settings_service.is_ai_provider_authorized()
-            except Exception:
-                pass
-        # 3. Fallback para CLI: variable de entorno + flag --yes se maneja en cmd_ask
-        #    Aquí solo comprobamos si hay key en entorno SIN flag --yes = NO autorizado
-        return False
+        with operation_log(logger, "document_engine_adapter", accion="is_api_authorized", proveedor="api"):
+            if self._settings_service is not None:
+                try:
+                    authorized = self._settings_service.is_ai_provider_authorized()
+                    if authorized:
+                        logger.info("DocumentEngineAdapter: Proveedor API autorizado (SettingsService)")
+                    else:
+                        logger.warning("DocumentEngineAdapter: Proveedor API NO autorizado (SettingsService)")
+                    return authorized
+                except Exception as e:
+                    logger.warning(f"DocumentEngineAdapter: Error verificando autorización en SettingsService: {type(e).__name__}")
+                    pass
+            # 3. Fallback para CLI: variable de entorno + flag --yes se maneja en cmd_ask
+            #    Aquí solo comprobamos si hay key en entorno SIN flag --yes = NO autorizado
+            logger.warning("DocumentEngineAdapter: Proveedor API NO autorizado (fallback)")
+            return False
 
 
 

@@ -1764,9 +1764,10 @@ class MainWindow(ctk.CTk):
 
     def _on_configure_ai(self):
         """Diálogo funcional para configurar proveedor de IA (A7) con autorización explícita (A9)."""
-        if not self.settings_service or not self.credential_service:
-            self._show_error("Servicios no disponibles")
-            return
+        with operation_log(logger, "config_ai_dialog", accion="abrir"):
+            if not self.settings_service or not self.credential_service:
+                self._show_error("Servicios no disponibles")
+                return
         
         dialog = ctk.CTkToplevel(self)
         dialog.title("Configurar Proveedor de IA")
@@ -1823,17 +1824,21 @@ class MainWindow(ctk.CTk):
         
         # Mostrar/ocultar API frame según proveedor
         def on_provider_change(*_):
-            if provider_var.get() == "api":
-                api_frame.grid()
-            else:
-                api_frame.grid_remove()
+            with operation_log(logger, "config_ai_dialog", accion="cambiar_proveedor", proveedor=provider_var.get()):
+                if provider_var.get() == "api":
+                    api_frame.grid()
+                else:
+                    api_frame.grid_remove()
         provider_var.trace_add("write", on_provider_change)
         on_provider_change()
         
         # Guardar API key existente si hay
         existing_key = self.credential_service.get_api_key("api")
         if existing_key:
+            logger.debug("config_ai_dialog: API key presente en Credential Manager")
             api_key_var.set("*" * len(existing_key))
+        else:
+            logger.debug("config_ai_dialog: Sin API key en Credential Manager")
         
         # --- Sección de Autorización Explícita (A9) ---
         auth_frame = ctk.CTkFrame(scroll, fg_color=COLORS["bg_card"], border_width=1, border_color=COLORS["border"], corner_radius=8)
@@ -1864,21 +1869,27 @@ class MainWindow(ctk.CTk):
         auth_btn_frame.grid_columnconfigure((0, 1), weight=1)
         
         def authorize_api():
-            if not self.credential_service or not self.credential_service.get_api_key("api"):
-                status_label.configure(text="Primero configure y guarde la API Key", text_color=COLORS["error"])
-                return
-            if self.settings_service.set_ai_provider_authorized(True):
-                refresh_auth_status()
-                status_label.configure(text="Proveedor API autorizado explícitamente", text_color=COLORS["success"])
-            else:
-                status_label.configure(text="Error al autorizar", text_color=COLORS["error"])
+            with operation_log(logger, "config_ai_dialog", accion="autorizar", proveedor="api"):
+                if not self.credential_service or not self.credential_service.get_api_key("api"):
+                    status_label.configure(text="Primero configure y guarde la API Key", text_color=COLORS["error"])
+                    return
+                if self.settings_service.set_ai_provider_authorized(True):
+                    logger.info("config_ai_dialog: Proveedor API autorizado exitosamente")
+                    refresh_auth_status()
+                    status_label.configure(text="Proveedor API autorizado explícitamente", text_color=COLORS["success"])
+                else:
+                    logger.error("config_ai_dialog: Error al autorizar proveedor API")
+                    status_label.configure(text="Error al autorizar", text_color=COLORS["error"])
         
         def revoke_authorization():
-            if self.settings_service.revoke_ai_provider_authorization():
-                refresh_auth_status()
-                status_label.configure(text="Autorización revocada", text_color=COLORS["warning"])
-            else:
-                status_label.configure(text="Error al revocar autorización", text_color=COLORS["error"])
+            with operation_log(logger, "config_ai_dialog", accion="revocar", proveedor="api"):
+                if self.settings_service.revoke_ai_provider_authorization():
+                    logger.info("config_ai_dialog: Autorización de proveedor API revocada")
+                    refresh_auth_status()
+                    status_label.configure(text="Autorización revocada", text_color=COLORS["warning"])
+                else:
+                    logger.error("config_ai_dialog: Error al revocar autorización")
+                    status_label.configure(text="Error al revocar autorización", text_color=COLORS["error"])
         
         def on_authorize_click():
             authorize_api()
@@ -1939,37 +1950,41 @@ class MainWindow(ctk.CTk):
             model = model_var.get().strip()
             api_key = api_key_var.get().strip()
             
-            if provider == "api":
-                if not base_url or not model:
-                    status_label.configure(text="Base URL y modelo son requeridos para API", text_color=COLORS["error"])
-                    return
-                # Guardar parámetros no secretos en env
-                os.environ["TCDA_AI_PROVIDER"] = "api"
-                os.environ["TCDA_AI_BASE_URL"] = base_url
-                os.environ["TCDA_AI_MODEL"] = model
-                # Guardar API key en Credential Manager (A8)
-                if api_key and api_key != "*" * len(api_key):
-                    if not self.credential_service.set_api_key("api", api_key):
-                        status_label.configure(text="Error guardando API key en Credential Manager", text_color=COLORS["error"])
+            with operation_log(logger, "config_ai_dialog", accion="guardar", proveedor=provider, base_url=base_url, modelo=model, key_presente=bool(api_key and api_key != "*" * len(api_key))):
+                if provider == "api":
+                    if not base_url or not model:
+                        status_label.configure(text="Base URL y modelo son requeridos para API", text_color=COLORS["error"])
                         return
-                # Actualizar adapter
-                if self.adapter:
-                    self.adapter.provider_mode = "api"
-            else:
-                os.environ["TCDA_AI_PROVIDER"] = "mock"
-                if self.adapter:
-                    self.adapter.provider_mode = "mock"
-            
-            # Guardar proveedor en SettingsService
-            providers = self.settings_service.get_all_providers()
-            provider_id = "api" if provider == "api" else "mock"
-            if not any(p.get("id") == provider_id for p in providers):
-                self.settings_service.save_provider(provider_id, provider.capitalize(), base_url, model)
-            
-            # Refrescar UI
-            self._refresh_engine_status()
-            status_label.configure(text="Configuración guardada", text_color=COLORS["success"])
-            dialog.after(1500, dialog.destroy)
+                    # Guardar parámetros no secretos en env
+                    os.environ["TCDA_AI_PROVIDER"] = "api"
+                    os.environ["TCDA_AI_BASE_URL"] = base_url
+                    os.environ["TCDA_AI_MODEL"] = model
+                    # Guardar API key en Credential Manager (A8)
+                    if api_key and api_key != "*" * len(api_key):
+                        if not self.credential_service.set_api_key("api", api_key):
+                            logger.error("config_ai_dialog: Error guardando API key en Credential Manager")
+                            status_label.configure(text="Error guardando API key en Credential Manager", text_color=COLORS["error"])
+                            return
+                        logger.info("config_ai_dialog: API key guardada en Credential Manager")
+                    # Actualizar adapter
+                    if self.adapter:
+                        self.adapter.provider_mode = "api"
+                else:
+                    os.environ["TCDA_AI_PROVIDER"] = "mock"
+                    if self.adapter:
+                        self.adapter.provider_mode = "mock"
+                
+                # Guardar proveedor en SettingsService
+                providers = self.settings_service.get_all_providers()
+                provider_id = "api" if provider == "api" else "mock"
+                if not any(p.get("id") == provider_id for p in providers):
+                    self.settings_service.save_provider(provider_id, provider.capitalize(), base_url, model)
+                
+                # Refrescar UI
+                self._refresh_engine_status()
+                logger.info("config_ai_dialog: Configuración guardada exitosamente", extra={"proveedor": provider})
+                status_label.configure(text="Configuración guardada", text_color=COLORS["success"])
+                dialog.after(1500, dialog.destroy)
         
         btn_frame = ctk.CTkFrame(scroll, fg_color="transparent")
         btn_frame.grid(row=5, column=0, pady=(0, 12))

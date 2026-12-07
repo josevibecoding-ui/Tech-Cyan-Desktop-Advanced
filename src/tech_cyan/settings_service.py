@@ -12,6 +12,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from tech_cyan.logging_setup import operation_log
+
 # Usar Repository del motor documental embebido
 VENDOR_PATH = Path(__file__).parent.parent.parent / "vendor" / "document_engine" / "src"
 if str(VENDOR_PATH) not in sys.path:
@@ -42,46 +44,59 @@ class CredentialService:
             import keyring
             # Test basic functionality
             keyring.get_keyring()
+            logger.info("CredentialService: keyring disponible")
             return True
         except Exception as e:
-            logger.warning(f"Keyring no disponible: {e}")
+            logger.warning(f"CredentialService: keyring no disponible: {e}")
             return False
 
     def set_api_key(self, provider_id: str, api_key: str) -> bool:
         """Guardar API key de forma segura."""
-        if not self._available:
-            logger.warning("Keyring no disponible, no se puede guardar API key")
-            return False
-        try:
-            import keyring
-            keyring.set_password(self.SERVICE_NAME, provider_id, api_key)
-            return True
-        except Exception as e:
-            logger.error(f"Error guardando API key para {provider_id}: {e}")
-            return False
+        with operation_log(logger, "credential_service", accion="set_api_key", proveedor=provider_id):
+            if not self._available:
+                logger.warning("CredentialService: keyring no disponible, no se puede guardar API key")
+                return False
+            try:
+                import keyring
+                keyring.set_password(self.SERVICE_NAME, provider_id, api_key)
+                logger.info(f"CredentialService: API key guardada para {provider_id}")
+                return True
+            except Exception as e:
+                logger.error(f"CredentialService: Error guardando API key para {provider_id}: {type(e).__name__}")
+                return False
 
     def get_api_key(self, provider_id: str) -> Optional[str]:
         """Recuperar API key."""
-        if not self._available:
-            return None
-        try:
-            import keyring
-            return keyring.get_password(self.SERVICE_NAME, provider_id)
-        except Exception as e:
-            logger.warning(f"Error recuperando API key para {provider_id}: {e}")
-            return None
+        with operation_log(logger, "credential_service", accion="get_api_key", proveedor=provider_id):
+            if not self._available:
+                logger.debug(f"CredentialService: keyring no disponible al obtener key para {provider_id}")
+                return None
+            try:
+                import keyring
+                key = keyring.get_password(self.SERVICE_NAME, provider_id)
+                if key:
+                    logger.info(f"CredentialService: API key recuperada para {provider_id}")
+                else:
+                    logger.debug(f"CredentialService: Sin API key almacenada para {provider_id}")
+                return key
+            except Exception as e:
+                logger.warning(f"CredentialService: Error recuperando API key para {provider_id}: {type(e).__name__}")
+                return None
 
     def delete_api_key(self, provider_id: str) -> bool:
         """Eliminar API key."""
-        if not self._available:
-            return False
-        try:
-            import keyring
-            keyring.delete_password(self.SERVICE_NAME, provider_id)
-            return True
-        except Exception as e:
-            logger.warning(f"Error eliminando API key para {provider_id}: {e}")
-            return False
+        with operation_log(logger, "credential_service", accion="delete_api_key", proveedor=provider_id):
+            if not self._available:
+                logger.warning(f"CredentialService: keyring no disponible al eliminar key para {provider_id}")
+                return False
+            try:
+                import keyring
+                keyring.delete_password(self.SERVICE_NAME, provider_id)
+                logger.info(f"CredentialService: API key eliminada para {provider_id}")
+                return True
+            except Exception as e:
+                logger.warning(f"CredentialService: Error eliminando API key para {provider_id}: {type(e).__name__}")
+                return False
 
 
 class SettingsService:
@@ -161,14 +176,19 @@ class SettingsService:
         La autorización es un estado separado de la disponibilidad de credenciales.
         Requiere consentimiento explícito del usuario vía UI.
         """
-        try:
-            provider = self.repo.get_provider(provider_id)
-            if provider is None:
+        with operation_log(logger, "settings_service", accion="is_ai_provider_authorized", proveedor=provider_id):
+            try:
+                provider = self.repo.get_provider(provider_id)
+                if provider is None:
+                    logger.debug(f"SettingsService: Proveedor {provider_id} no existe, no autorizado")
+                    return False
+                # La columna authorized es INTEGER (0/1) en SQLite
+                authorized = bool(provider.get("authorized", 0))
+                logger.info(f"SettingsService: Proveedor {provider_id} autorizado={authorized}")
+                return authorized
+            except Exception as e:
+                logger.warning(f"SettingsService: Error verificando autorización para {provider_id}: {type(e).__name__}")
                 return False
-            # La columna authorized es INTEGER (0/1) en SQLite
-            return bool(provider.get("authorized", 0))
-        except Exception:
-            return False
 
     def set_ai_provider_authorized(self, provider_id: str = "api", authorized: bool = True) -> bool:
         """Establecer autorización explícita para un proveedor.
@@ -180,24 +200,26 @@ class SettingsService:
         Returns:
             True si se actualizó correctamente
         """
-        try:
-            # Verificar que el proveedor existe
-            provider = self.repo.get_provider(provider_id)
-            if provider is None:
-                logger.warning(f"Proveedor {provider_id} no existe, no se puede autorizar")
+        with operation_log(logger, "settings_service", accion="set_ai_provider_authorized", proveedor=provider_id, autorizado=authorized):
+            try:
+                # Verificar que el proveedor existe
+                provider = self.repo.get_provider(provider_id)
+                if provider is None:
+                    logger.warning(f"SettingsService: Proveedor {provider_id} no existe, no se puede autorizar")
+                    return False
+                
+                # Actualizar columna authorized
+                with self.repo._lock:
+                    self.repo.conn.execute(
+                        "UPDATE provider_profiles SET authorized = ?, updated_at = datetime('now') WHERE id = ?",
+                        (1 if authorized else 0, provider_id)
+                    )
+                    self.repo.conn.commit()
+                logger.info(f"SettingsService: Autorización para {provider_id} establecida a {authorized}")
+                return True
+            except Exception as e:
+                logger.error(f"SettingsService: Error estableciendo autorización para {provider_id}: {type(e).__name__}")
                 return False
-            
-            # Actualizar columna authorized
-            with self.repo._lock:
-                self.repo.conn.execute(
-                    "UPDATE provider_profiles SET authorized = ?, updated_at = datetime('now') WHERE id = ?",
-                    (1 if authorized else 0, provider_id)
-                )
-                self.repo.conn.commit()
-            return True
-        except Exception as e:
-            logger.error(f"Error estableciendo autorización para {provider_id}: {e}")
-            return False
 
     def revoke_ai_provider_authorization(self, provider_id: str = "api") -> bool:
         """Revocar autorización explícita de un proveedor.
@@ -208,7 +230,8 @@ class SettingsService:
         Returns:
             True si se revocó correctamente
         """
-        return self.set_ai_provider_authorized(provider_id, authorized=False)
+        with operation_log(logger, "settings_service", accion="revoke_ai_provider_authorization", proveedor=provider_id):
+            return self.set_ai_provider_authorized(provider_id, authorized=False)
 
     # --- Conversation History ---
     def create_conversation_session(self, title: str = "Nueva conversación", provider_mode: str = "mock", *, session_id: Optional[str] = None) -> str:

@@ -6,3 +6,4 @@ Task 3: complete (commits 7772ed0, tests: pytest scripts/tests/test_f4_1_gui_int
 Task 4: complete (commits a4dc442, tests: pytest scripts/tests/test_6c_verification.py::test_a9_authorization_matrix -v → 1/1 passed)
 Task 5: complete (commits c14b05e, tests: pytest scripts/tests/test_f4_1_shutdown_real.py -v → 26/26 passed)
 Task 6: complete (commits <final>, tests: pytest scripts/tests/ --tb=no -q → 488/488 passed)
+Task 7: complete (commits 6127195, 63ff7fb - feat: add operation logging to MainWindow actions, 488/488 tests pass)

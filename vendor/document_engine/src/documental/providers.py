@@ -10,10 +10,18 @@ Las claves API se leen del entorno: nunca se escriben en código, logs ni BD.
 import json
 import logging
 import os
+import sys
 import time
 import urllib.error
 import urllib.request
+from pathlib import Path
 from typing import Any, Dict, List, Optional
+
+# Importar desde tech_cyan para operation_log
+VENDOR_ROOT = Path(__file__).resolve().parents[1]  # vendor/document_engine/src
+TECH_CYAN_SRC = VENDOR_ROOT.parent / "src"
+if str(TECH_CYAN_SRC) not in sys.path:
+    sys.path.insert(0, str(TECH_CYAN_SRC))
 
 from .evidence import evidence_lines
 
@@ -86,6 +94,7 @@ class APIProvider(Provider):
             cred_key = credential_service.get_api_key(provider_id)
             if cred_key:
                 self.api_key = cred_key
+                logger.info("APIProvider: API key obtenida de Credential Manager")
             else:
                 self.api_key = api_key or os.getenv("TCDA_AI_API_KEY", "")
         else:
@@ -102,9 +111,12 @@ class APIProvider(Provider):
                 "la variable de entorno TCDA_AI_API_KEY.")
         if not self.base_url.startswith(("http://", "https://")):
             raise ProviderError("TCDA_AI_BASE_URL debe ser http(s).")
+        
+        logger.info(f"APIProvider: inicializado - host={self.base_url}, modelo={self.model}, timeout={self.timeout}s, max_retries={self.max_retries}")
 
     def synthesize(self, question: str, evidence: List[Dict[str, Any]],
                    instructions: str = OUTPUT_INSTRUCTIONS) -> str:
+        from tech_cyan.logging_setup import operation_log
         # Solo se envían los fragmentos seleccionados, nunca documentos completos
         ev_block = "\n\n".join(evidence_lines(evidence)) or "(sin evidencia)"
         user_content = (
@@ -132,34 +144,48 @@ class APIProvider(Provider):
         )
         # Retry con backoff exponencial para errores transitorios
         for attempt in range(self.max_retries):
+            start = time.perf_counter()
             try:
                 with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                    http_code = resp.getcode()
                     data = json.loads(resp.read().decode("utf-8"))
+                latency = time.perf_counter() - start
+                logger.info(f"APIProvider: llamada exitosa - host={self.base_url}, modelo={self.model}, http_code={http_code}, latencia={latency:.3f}s, intento={attempt+1}")
                 break  # éxito
             except urllib.error.HTTPError as e:
+                latency = time.perf_counter() - start
                 body = ""
                 try:
                     body = e.read().decode("utf-8", "replace")[:300]
                 except Exception:
                     pass
+                http_code = e.code
+                logger.warning(f"APIProvider: HTTP error - host={self.base_url}, http_code={http_code}, latencia={latency:.3f}s, intento={attempt+1}, error_type=HTTPError")
                 # Reintentar en errores transitorios: 429 (rate limit), 5xx (server error), timeout
                 if e.code in (429,) or 500 <= e.code < 600:
                     if attempt < self.max_retries - 1:
                         wait = 2 ** attempt  # backoff exponencial: 1s, 2s, 4s...
+                        logger.info(f"APIProvider: reintento en {wait}s (intento {attempt+2}/{self.max_retries})")
                         time.sleep(wait)
                         continue
                 # No registrar cabeceras ni claves
                 raise ProviderError(f"HTTP {e.code} del proveedor: {body}") from None
             except urllib.error.URLError as e:
+                latency = time.perf_counter() - start
+                logger.warning(f"APIProvider: error de red - host={self.base_url}, latencia={latency:.3f}s, intento={attempt+1}, error_type=URLError, motivo={e.reason}")
                 # Timeout u error de red -> reintentar
                 if attempt < self.max_retries - 1:
                     wait = 2 ** attempt
+                    logger.info(f"APIProvider: reintento en {wait}s (intento {attempt+2}/{self.max_retries})")
                     time.sleep(wait)
                     continue
                 raise ProviderError(f"Sin conexión con el proveedor: {e.reason}") from None
             except Exception as e:
+                latency = time.perf_counter() - start
+                logger.error(f"APIProvider: error inesperado - host={self.base_url}, latencia={latency:.3f}s, intento={attempt+1}, error_type={type(e).__name__}")
                 if attempt < self.max_retries - 1:
                     wait = 2 ** attempt
+                    logger.info(f"APIProvider: reintento en {wait}s (intento {attempt+2}/{self.max_retries})")
                     time.sleep(wait)
                     continue
                 raise ProviderError(f"Error del proveedor: {e}") from None
@@ -171,8 +197,7 @@ class APIProvider(Provider):
             content = data["choices"][0]["message"]["content"]
         except (KeyError, IndexError, TypeError) as e:
             raise ProviderError("Respuesta inesperada del proveedor") from None
-        logger.info("Respuesta del proveedor: modelo=%s, %s caracteres",
-                    data.get("model", self.model), len(content or ""))
+        logger.info(f"APIProvider: respuesta procesada - modelo={data.get('model', self.model)}, longitud_respuesta={len(content or '')} caracteres")
         return content or ""
 
 
