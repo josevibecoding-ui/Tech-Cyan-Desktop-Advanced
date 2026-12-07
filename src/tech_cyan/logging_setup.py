@@ -13,12 +13,14 @@ Configuración centralizada con:
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import logging.handlers
 import os
 import re
 import sys
 import threading
+import time
 import traceback
 import contextvars
 from pathlib import Path
@@ -45,6 +47,49 @@ def set_operation_id(operation_id: Optional[str]) -> contextvars.Token:
 def reset_operation_id(token: contextvars.Token) -> None:
     """Restaurar el operation_id anterior usando el token."""
     operation_id_var.reset(token)
+
+
+# Context manager for operation logging with operation_id
+@contextlib.contextmanager
+def operation_log(logger: logging.Logger, op_name: str, **extra_fields):
+    """Context manager que registra inicio/fin de operación con operation_id.
+    
+    Args:
+        logger: Logger a usar
+        op_name: Nombre de la operación (ej: "navegacion", "busqueda", "mantenimiento")
+        extra_fields: Campos adicionales para el log de inicio (nivel INFO)
+        
+    Uso:
+        with operation_log(logger, "busqueda", query_len=len(query)) as op_id:
+            # hacer trabajo
+            pass
+        # Se loggea automáticamente fin con duración y resultado
+    """
+    import uuid
+    op_id = f"{op_name}-{uuid.uuid4().hex[:8]}"
+    token = set_operation_id(op_id)
+    start = time.perf_counter()
+    try:
+        # Log inicio
+        fields = {"operation": op_name, "operation_id": op_id}
+        fields.update(extra_fields)
+        logger.info(f"INICIO {op_name.upper()}: {fields}")
+        yield op_id
+    except Exception as e:
+        duration = time.perf_counter() - start
+        logger.error(f"ERROR {op_name.upper()}: operation_id={op_id} duracion={duration:.3f}s error={type(e).__name__}")
+        raise
+    else:
+        duration = time.perf_counter() - start
+        logger.info(f"FIN {op_name.upper()}: operation_id={op_id} duracion={duration:.3f}s ok=True")
+    finally:
+        reset_operation_id(token)
+
+
+def generate_operation_id(prefix: str = "op") -> str:
+    """Genera un operation_id único con prefijo."""
+    import uuid
+    return f"{prefix}-{uuid.uuid4().hex[:8]}"
 
 
 # Regex patterns para redacción de secretos

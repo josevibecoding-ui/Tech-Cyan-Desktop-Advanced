@@ -19,8 +19,11 @@ from documental.document_engine_adapter import DocumentEngineAdapter
 from documental.models import OperationResult
 
 # Configurar logging al inicio
-from tech_cyan.logging_setup import setup_logging
+from tech_cyan.logging_setup import setup_logging, operation_log, generate_operation_id, get_operation_id
 setup_logging()
+
+# Logger para este módulo
+logger = logging.getLogger(__name__)
 
 
 # ─── Paleta Modern Dark / Tech Cyan ───
@@ -830,19 +833,20 @@ class MainWindow(ctk.CTk):
 
     # ─── Navegación ───
     def _switch_view(self, view_name: str):
-        # Ocultar todas
-        for frame in self._view_frames.values():
-            frame.grid_remove()
-        # Desactivar botones
-        for btn in self._nav_buttons.values():
-            btn.set_active(False)
-        # Activar
-        self._view_frames[view_name].grid(row=0, column=0, sticky="nsew")
-        if view_name in self._nav_buttons:
-            self._nav_buttons[view_name].set_active(True)
-        self.current_view = view_name
-        # Cargar datos específicos de la vista
-        self._on_view_activated(view_name)
+        with operation_log(logger, "navegacion", origen=getattr(self, 'current_view', 'inicio'), destino=view_name):
+            # Ocultar todas
+            for frame in self._view_frames.values():
+                frame.grid_remove()
+            # Desactivar botones
+            for btn in self._nav_buttons.values():
+                btn.set_active(False)
+            # Activar
+            self._view_frames[view_name].grid(row=0, column=0, sticky="nsew")
+            if view_name in self._nav_buttons:
+                self._nav_buttons[view_name].set_active(True)
+            self.current_view = view_name
+            # Cargar datos específicos de la vista
+            self._on_view_activated(view_name)
 
     def _on_view_activated(self, view_name: str):
         if view_name == "inicio":
@@ -1053,21 +1057,22 @@ class MainWindow(ctk.CTk):
         if not query or not self.adapter:
             return
         
-        # Get current index state for history
-        index_state = None
-        if hasattr(self.adapter, 'repo'):
-            index_state = self.adapter.repo.get_index_state()
-        elif hasattr(self, 'history_service') and hasattr(self.history_service, 'settings'):
-            index_state = self.history_service.settings.get_index_state()
-        
-        def do_search():
-            try:
-                result = self.adapter.search_documents(query, limit=20)
-                self._job_queue.put(("search_results", (query, result, index_state)))
-            except Exception as e:
-                self._job_queue.put(("error", str(e)))
-        threading.Thread(target=do_search, daemon=True).start()
-        self.search_empty.grid_remove()
+        with operation_log(logger, "busqueda", query_len=len(query)):
+            # Get current index state for history
+            index_state = None
+            if hasattr(self.adapter, 'repo'):
+                index_state = self.adapter.repo.get_index_state()
+            elif hasattr(self, 'history_service') and hasattr(self.history_service, 'settings'):
+                index_state = self.history_service.settings.get_index_state()
+            
+            def do_search():
+                try:
+                    result = self.adapter.search_documents(query, limit=20)
+                    self._job_queue.put(("search_results", (query, result, index_state)))
+                except Exception as e:
+                    self._job_queue.put(("error", str(e)))
+            threading.Thread(target=do_search, daemon=True).start()
+            self.search_empty.grid_remove()
         for w in self.search_results_frame.winfo_children():
             w.grid_remove()
         loading = ctk.CTkLabel(self.search_results_frame, text=f"Buscando: {query}...", font=self.FONTS["body"], text_color=COLORS["text_secondary"])
@@ -1112,6 +1117,8 @@ class MainWindow(ctk.CTk):
             for i, doc in enumerate(docs):
                 self._create_doc_card(self.search_results_frame, doc, i)
         
+        logger.info(f"RESULTADO busqueda: success={result.success} resultados={results_count} query_len={len(query)}")
+
         # Record successful search in history
         if hasattr(self, 'history_service') and self.history_service:
             try:
@@ -1141,35 +1148,36 @@ class MainWindow(ctk.CTk):
             return
         provider = self.provider_var.get()
         
-        # Create conversation session and save user's question
-        if self.history_service:
-            try:
-                self._current_conversation_session_id = self.history_service.create_conversation_session(
-                    title=question[:80] + ("..." if len(question) > 80 else ""),
-                    provider_mode=provider
-                )
-                self.history_service.add_conversation_message(
-                    session_id=self._current_conversation_session_id,
-                    role="user",
-                    content=question,
-                    provider_mode=provider
-                )
-            except Exception as e:
-                logging.getLogger(__name__).warning(f"Failed to save user question to history: {e}")
-                self._current_conversation_session_id = None
-        
-        def do_ask():
-            try:
-                result = self.adapter.ask_document_question(question, provider=provider)
-                self._job_queue.put(("ask_result", result))
-            except Exception as e:
-                self._job_queue.put(("ask_error", str(e)))
-        threading.Thread(target=do_ask, daemon=True).start()
-        self.btn_ask_submit.set_loading(True)
-        self.ask_result.configure(state="normal")
-        self.ask_result.delete("1.0", "end")
-        self.ask_result.insert("1.0", "Procesando pregunta...")
-        self.ask_result.configure(state="disabled")
+        with operation_log(logger, "preguntar", question_len=len(question), provider=provider):
+            # Create conversation session and save user's question
+            if self.history_service:
+                try:
+                    self._current_conversation_session_id = self.history_service.create_conversation_session(
+                        title=question[:80] + ("..." if len(question) > 80 else ""),
+                        provider_mode=provider
+                    )
+                    self.history_service.add_conversation_message(
+                        session_id=self._current_conversation_session_id,
+                        role="user",
+                        content=question,
+                        provider_mode=provider
+                    )
+                except Exception as e:
+                    logging.getLogger(__name__).warning(f"Failed to save user question to history: {e}")
+                    self._current_conversation_session_id = None
+            
+            def do_ask():
+                try:
+                    result = self.adapter.ask_document_question(question, provider=provider)
+                    self._job_queue.put(("ask_result", result))
+                except Exception as e:
+                    self._job_queue.put(("ask_error", str(e)))
+            threading.Thread(target=do_ask, daemon=True).start()
+            self.btn_ask_submit.set_loading(True)
+            self.ask_result.configure(state="normal")
+            self.ask_result.delete("1.0", "end")
+            self.ask_result.insert("1.0", "Procesando pregunta...")
+            self.ask_result.configure(state="disabled")
 
     def _display_ask_result(self, result: OperationResult):
         self.btn_ask_submit.set_loading(False)
@@ -1215,6 +1223,14 @@ class MainWindow(ctk.CTk):
                 output.append(""); output.append("Avisos: " + "; ".join(warnings))
             self.ask_result.insert("1.0", "\n".join(output))
         
+        # Log result
+        data = result.data or {}
+        evidence = data.get("evidence", [])
+        citations = data.get("citations", {})
+        provider = data.get("provider", "mock")
+        warnings = data.get("warnings", [])
+        logger.info(f"RESULTADO preguntar: success={result.success} evidencia={len(evidence)} citaciones={len(citations) if isinstance(citations, dict) else 'N/A'} avisos={len(warnings)} provider={provider}")
+
         # Save assistant response to history
         if self.history_service and self._current_conversation_session_id:
             try:
@@ -1277,26 +1293,27 @@ class MainWindow(ctk.CTk):
         self._run_processing("rebuild_search_index", "Reconstruir Índice", self.adapter.rebuild_search_index)
 
     def _run_processing(self, op_key: str, title: str, func):
-        if not self.adapter:
-            self._show_error("Motor no disponible")
-            return
-        if self._maintenance_running:
-            self._show_error("Operación en curso. Espere a que finalice.")
-            return
+        with operation_log(logger, "procesamiento", op_key=op_key, title=title):
+            if not self.adapter:
+                self._show_error("Motor no disponible")
+                return
+            if self._maintenance_running:
+                self._show_error("Operación en curso. Espere a que finalice.")
+                return
 
-        # Deshabilitar botones de procesamiento (el escaneo usa scan_collection)
-        self._set_proc_buttons_state("disabled")
-        self.proc_progress_card.grid()
-        self.proc_progress_bar.set(0.1)
-        self.proc_status.configure(text=f"Iniciando {title}...")
+            # Deshabilitar botones de procesamiento (el escaneo usa scan_collection)
+            self._set_proc_buttons_state("disabled")
+            self.proc_progress_card.grid()
+            self.proc_progress_bar.set(0.1)
+            self.proc_status.configure(text=f"Iniciando {title}...")
 
-        def do_work():
-            try:
-                result = func()
-                self._job_queue.put(("processing_result", (op_key, title, result)))
-            except Exception as e:
-                self._job_queue.put(("processing_error", str(e)))
-        threading.Thread(target=do_work, daemon=True).start()
+            def do_work():
+                try:
+                    result = func()
+                    self._job_queue.put(("processing_result", (op_key, title, result)))
+                except Exception as e:
+                    self._job_queue.put(("processing_error", str(e)))
+            threading.Thread(target=do_work, daemon=True).start()
 
     def _display_processing_result(self, data: tuple):
         op_key, title, result = data
@@ -1332,8 +1349,12 @@ class MainWindow(ctk.CTk):
         self._run_maintenance("reindex_collection", "Reindexar Colección", self.adapter.reindex_collection)
 
     def _on_cleanup_requested(self):
-        if self._confirm_cleanup():
-            self._run_maintenance("clean_derived_data", "Limpiar Datos Derivados", self.adapter.clean_derived_data)
+        with operation_log(logger, "mantenimiento_confirmacion", operacion="clean_derived_data"):
+            if self._confirm_cleanup():
+                logger.info("LIMPIEZA CONFIRMADA: usuario aceptó limpieza de datos derivados")
+                self._run_maintenance("clean_derived_data", "Limpiar Datos Derivados", self.adapter.clean_derived_data)
+            else:
+                logger.info("LIMPIEZA CANCELADA: usuario rechazó limpieza de datos derivados")
 
     def _confirm_cleanup(self) -> bool:
         if self._cleanup_confirmation_open or self._closing:
@@ -1457,93 +1478,94 @@ class MainWindow(ctk.CTk):
         self._refresh_engine_status()
 
     def _run_maintenance(self, operation: str, display_name: str, op_func):
-        if self._closing:
-            return
-        if not self.adapter:
-            self._show_error("Motor documental no disponible")
-            return
-        if self._operation_running:
-            self._show_error("Operación en curso. Espere a que finalice.")
-            return
-
-        # Para clean_derived_data, exigir autorización
-        if operation == "clean_derived_data":
-            if self._cleanup_auth_token is None:
-                self._show_error("Limpieza no autorizada: falta confirmación del usuario.")
+        with operation_log(logger, "mantenimiento", operation=operation, display_name=display_name):
+            if self._closing:
                 return
-            self._cleanup_auth_token = None  # Consumo: no reutilizable
+            if not self.adapter:
+                self._show_error("Motor documental no disponible")
+                return
+            if self._operation_running:
+                self._show_error("Operación en curso. Espere a que finalice.")
+                return
 
-        # Token de operación
-        self._operation_token += 1
-        self._current_operation_token = self._operation_token
-        self._operation_running = True
-        self._maintenance_running = True  # Alias para compatibilidad con tests
-        self._worker_finished_event.clear()
-        self._outcome_communicated = False
+            # Para clean_derived_data, exigir autorización
+            if operation == "clean_derived_data":
+                if self._cleanup_auth_token is None:
+                    self._show_error("Limpieza no autorizada: falta confirmación del usuario.")
+                    return
+                self._cleanup_auth_token = None  # Consumo: no reutilizable
 
-        # Inyectar evento de cancelación en el adapter (RA-01)
-        cancel_event = self.__dict__.get('_shutdown_cancel_event')
-        if self.adapter and hasattr(self.adapter, 'set_cancel_event'):
-            self.adapter.set_cancel_event(cancel_event)
+            # Token de operación
+            self._operation_token += 1
+            self._current_operation_token = self._operation_token
+            self._operation_running = True
+            self._maintenance_running = True  # Alias para compatibilidad con tests
+            self._worker_finished_event.clear()
+            self._outcome_communicated = False
 
-        # Deshabilitar botones de mantenimiento
-        for attr in _MAINT_BUTTON_NAMES:
-            btn = getattr(self, attr, None)
-            if btn:
-                btn.configure(state="disabled")
-
-        op_token = self._current_operation_token
-        self.maint_progress.set(0.1)
-        self.maintenance_result.configure(state="normal")
-        self.maintenance_result.delete("1.0", "end")
-        self.maintenance_result.insert("1.0", f"Ejecutando {display_name}...")
-        self.maintenance_result.configure(state="disabled")
-
-        def do_maintenance():
-            # Verificar cancelación antes de iniciar (Grupo 5) - usar __dict__ para evitar recursión en Tk
+            # Inyectar evento de cancelación en el adapter (RA-01)
             cancel_event = self.__dict__.get('_shutdown_cancel_event')
-            if cancel_event is not None and cancel_event.is_set():
-                return
-            try:
-                result = op_func()
-                # Verificar cancelación después de la operación
+            if self.adapter and hasattr(self.adapter, 'set_cancel_event'):
+                self.adapter.set_cancel_event(cancel_event)
+
+            # Deshabilitar botones de mantenimiento
+            for attr in _MAINT_BUTTON_NAMES:
+                btn = getattr(self, attr, None)
+                if btn:
+                    btn.configure(state="disabled")
+
+            op_token = self._current_operation_token
+            self.maint_progress.set(0.1)
+            self.maintenance_result.configure(state="normal")
+            self.maintenance_result.delete("1.0", "end")
+            self.maintenance_result.insert("1.0", f"Ejecutando {display_name}...")
+            self.maintenance_result.configure(state="disabled")
+
+            def do_maintenance():
+                # Verificar cancelación antes de iniciar (Grupo 5) - usar __dict__ para evitar recursión en Tk
                 cancel_event = self.__dict__.get('_shutdown_cancel_event')
                 if cancel_event is not None and cancel_event.is_set():
                     return
-                if not self._closing:
-                    try:
-                        self._job_queue.put_nowait(("maintenance_result", (operation, display_name, result)))
-                        self._outcome_communicated = True
-                    except queue.Full:
-                        pass
-            except Exception as e:
-                if not self._closing:
-                    try:
-                        self._job_queue.put_nowait(("error", str(e)))
-                        self._outcome_communicated = True
-                    except queue.Full:
-                        pass
-            finally:
-                # Limpiar evento de cancelación en el adapter (RA-01)
-                if self.adapter and hasattr(self.adapter, 'set_cancel_event'):
-                    self.adapter.set_cancel_event(None)
-                if self._last_completed_token is None or op_token > self._last_completed_token:
-                    self._last_completed_token = op_token
-                self._worker_finished_event.set()
                 try:
-                    self._job_queue.put_nowait(("worker_finished", (operation, op_token)))
-                except queue.Full:
-                    pass
+                    result = op_func()
+                    # Verificar cancelación después de la operación
+                    cancel_event = self.__dict__.get('_shutdown_cancel_event')
+                    if cancel_event is not None and cancel_event.is_set():
+                        return
+                    if not self._closing:
+                        try:
+                            self._job_queue.put_nowait(("maintenance_result", (operation, display_name, result)))
+                            self._outcome_communicated = True
+                        except queue.Full:
+                            pass
+                except Exception as e:
+                    if not self._closing:
+                        try:
+                            self._job_queue.put_nowait(("error", str(e)))
+                            self._outcome_communicated = True
+                        except queue.Full:
+                            pass
+                finally:
+                    # Limpiar evento de cancelación en el adapter (RA-01)
+                    if self.adapter and hasattr(self.adapter, 'set_cancel_event'):
+                        self.adapter.set_cancel_event(None)
+                    if self._last_completed_token is None or op_token > self._last_completed_token:
+                        self._last_completed_token = op_token
+                    self._worker_finished_event.set()
+                    try:
+                        self._job_queue.put_nowait(("worker_finished", (operation, op_token)))
+                    except queue.Full:
+                        pass
 
-        try:
-            self._maintenance_thread = threading.Thread(target=do_maintenance, daemon=True)
-            self._maintenance_thread.start()
-        except Exception as e:
-            self._operation_running = False
-            self._maintenance_running = False
-            self._maintenance_thread = None
-            self._reset_maintenance_buttons()
-            self._show_error(f"Error al iniciar operación: {e}")
+            try:
+                self._maintenance_thread = threading.Thread(target=do_maintenance, daemon=True)
+                self._maintenance_thread.start()
+            except Exception as e:
+                self._operation_running = False
+                self._maintenance_running = False
+                self._maintenance_thread = None
+                self._reset_maintenance_buttons()
+                self._show_error(f"Error al iniciar operacion: {e}")
 
     def _reset_maintenance_buttons(self):
         self._operation_running = False
@@ -1713,30 +1735,32 @@ class MainWindow(ctk.CTk):
 
     # ─── Configuración ───
     def _refresh_config(self):
-        self._refresh_engine_status()
-        # Leer modo de proveedor actual de la fuente de verdad (settings_service)
-        if self.settings_service and self.adapter:
-            provider_mode = self.adapter.provider_mode if self.adapter else "mock"
-            # Actualizar label de Configuración
-            if hasattr(self, 'config_engine_info'):
-                self.config_engine_info.configure(text=f"Versión: 1.0 | BD: {self.settings_service.get_collection_root() or 'No configurada'}")
+        with operation_log(logger, "config_refresh"):
+            self._refresh_engine_status()
+            # Leer modo de proveedor actual de la fuente de verdad (settings_service)
+            if self.settings_service and self.adapter:
+                provider_mode = self.adapter.provider_mode if self.adapter else "mock"
+                # Actualizar label de Configuración
+                if hasattr(self, 'config_engine_info'):
+                    self.config_engine_info.configure(text=f"Versión: 1.0 | BD: {self.settings_service.get_collection_root() or 'No configurada'}")
             if hasattr(self, 'provider_var'):
                 self.provider_var.set(provider_mode)
 
     def _on_select_collection(self):
-        # Usar tkinter filedialog
-        import tkinter as tk
-        from tkinter import filedialog
-        root = tk.Tk()
-        root.withdraw()
-        root.attributes('-topmost', True)
-        path = filedialog.askdirectory(title="Seleccionar carpeta de colección")
-        root.destroy()
-        if path and self.settings_service:
-            # Guardar vía SettingsService (A3, A4)
-            self.settings_service.set_collection_root(Path(path))
-            self._refresh_engine_status()
-            self._show_error(f"Colección configurada: {path}")
+        with operation_log(logger, "config_seleccion_coleccion"):
+            # Usar tkinter filedialog
+            import tkinter as tk
+            from tkinter import filedialog
+            root = tk.Tk()
+            root.withdraw()
+            root.attributes('-topmost', True)
+            path = filedialog.askdirectory(title="Seleccionar carpeta de colección")
+            root.destroy()
+            if path and self.settings_service:
+                # Guardar vía SettingsService (A3, A4)
+                self.settings_service.set_collection_root(Path(path))
+                self._refresh_engine_status()
+                self._show_error(f"Colección configurada: {path}")
 
     def _on_configure_ai(self):
         """Diálogo funcional para configurar proveedor de IA (A7) con autorización explícita (A9)."""
@@ -2001,6 +2025,7 @@ class MainWindow(ctk.CTk):
                     msg_type, data = self._job_queue.get_nowait()
                 except queue.Empty:
                     break
+                logger.debug(f"COLA: msg_type={msg_type}")
                 try:
                     if msg_type == "documents_loaded":
                         self._display_documents(data)
@@ -2070,6 +2095,12 @@ class MainWindow(ctk.CTk):
             self.sidebar_status.set_status(f"Error: {message}", "error")
         except Exception:
             pass
+        # Log a ERROR con operation_id del contexto
+        try:
+            op_id = get_operation_id() or "-"
+            logger.error(f"ERROR_UI: operation_id={op_id} mensaje={message}")
+        except Exception:
+            pass
         # Log sin usar el logger que podría causar recursión
         try:
             import sys
@@ -2079,23 +2110,25 @@ class MainWindow(ctk.CTk):
 
     # ─── Cierre Coordinado ───
     def on_closing(self):
-        self._closing = True
-        # Señal de cancelación cooperativa para workers (Grupo 5)
-        cancel_event = self.__dict__.get('_shutdown_cancel_event')
-        if cancel_event is not None:
-            cancel_event.set()
-        if self._shutdown_deadline is None:
-            self._shutdown_deadline = time.monotonic() + self._SHUTDOWN_TIMEOUT_S
-        if self._maintenance_running:
-            self._shutdown_pending = True
-            self.sidebar_status.set_status("Finalizando operación...", "warning")
-            return
-        self._do_shutdown()
+        with operation_log(logger, "cierre", maintenance_running=self._maintenance_running):
+            self._closing = True
+            # Señal de cancelación cooperativa para workers (Grupo 5)
+            cancel_event = self.__dict__.get('_shutdown_cancel_event')
+            if cancel_event is not None:
+                cancel_event.set()
+            if self._shutdown_deadline is None:
+                self._shutdown_deadline = time.monotonic() + self._SHUTDOWN_TIMEOUT_S
+            if self._maintenance_running:
+                self._shutdown_pending = True
+                self.sidebar_status.set_status("Finalizando operación...", "warning")
+                return
+            self._do_shutdown()
 
     def _do_shutdown(self):
         if self._shutdown_completed:
             return
         self._shutdown_started = True
+        logger.info(f"CIERRE: iniciado shutdown_started={self._shutdown_started} maintenance_running={self._maintenance_running}")
         try:
             self._schedule_shutdown_retry_if_needed()
         except Exception:
@@ -2114,7 +2147,7 @@ class MainWindow(ctk.CTk):
             except Exception as e:
                 self._shutdown_retry_pending = False
                 self._shutdown_retry_error = e
-                logging.getLogger(__name__).error("retry shutdown falló: %s", e)
+                logger.error(f"retry shutdown falló: {e}")
             return
         self._finalize_shutdown()
 
@@ -2239,10 +2272,11 @@ class MainWindow(ctk.CTk):
 
     def _historial_abrir_conversacion(self, session: dict):
         """Abre la conversación en la vista Preguntar mostrando la pregunta y respuesta guardadas."""
-        session_id = session["session_id"]
-        self._switch_view("preguntar")
-        self.ask_entry.delete("1.0", "end")
-        self.ask_entry.insert("1.0", session.get("title", ""))
+        with operation_log(logger, "historial_abrir_conversacion", session_id=session.get("session_id", "")):
+            session_id = session["session_id"]
+            self._switch_view("preguntar")
+            self.ask_entry.delete("1.0", "end")
+            self.ask_entry.insert("1.0", session.get("title", ""))
         
         # Load the conversation messages and show the last assistant response
         messages = self.history_service.get_conversation_messages(session_id)
@@ -2355,24 +2389,26 @@ class MainWindow(ctk.CTk):
                 pass
 
     def _historial_nuevo_chat(self):
-        provider = self.provider_var.get() if hasattr(self, "provider_var") else "mock"
-        self._current_conversation_session_id = self.history_service.create_conversation_session(
-            title="Nueva conversación",
-            provider_mode=provider
-        )
-        self._historial_cargar_conversaciones()
-        self._historial_abrir_conversacion({"session_id": self._current_conversation_session_id, "title": "Nueva conversación"})
+        with operation_log(logger, "historial_nuevo_chat"):
+            provider = self.provider_var.get() if hasattr(self, "provider_var") else "mock"
+            self._current_conversation_session_id = self.history_service.create_conversation_session(
+                title="Nueva conversación",
+                provider_mode=provider
+            )
+            self._historial_cargar_conversaciones()
+            self._historial_abrir_conversacion({"session_id": self._current_conversation_session_id, "title": "Nueva conversación"})
 
     def _historial_confirmar_eliminar(self, session: dict):
-        import tkinter.messagebox as messagebox
-        if messagebox.askyesno("Eliminar conversación", f"¿Eliminar '{session.get('title', 'sin título')}'?\nEsta acción no se puede deshacer."):
-            self.history_service.delete_conversation_session(session["session_id"])
-            self._historial_cargar_conversaciones()
-            if self._current_conversation_session_id == session["session_id"]:
-                self._current_conversation_session_id = None
-                self.historial_chat_title.configure(text="Selecciona una conversación")
-                for widget in self.historial_chat_messages.winfo_children():
-                    widget.destroy()
+        with operation_log(logger, "historial_eliminar_conversacion", session_id=session.get("session_id", "")):
+            import tkinter.messagebox as messagebox
+            if messagebox.askyesno("Eliminar conversación", f"¿Eliminar '{session.get('title', 'sin título')}'?\nEsta acción no se puede deshacer."):
+                self.history_service.delete_conversation_session(session["session_id"])
+                self._historial_cargar_conversaciones()
+                if self._current_conversation_session_id == session["session_id"]:
+                    self._current_conversation_session_id = None
+                    self.historial_chat_title.configure(text="Selecciona una conversación")
+                    for widget in self.historial_chat_messages.winfo_children():
+                        widget.destroy()
 
     def _historial_enviar_mensaje(self):
         text = self.historial_chat_input.get("1.0", "end").strip()
@@ -2445,24 +2481,27 @@ class MainWindow(ctk.CTk):
             self._refresh_documents()
 
     def _historial_confirmar_eliminar_busqueda(self, search: dict):
-        import tkinter.messagebox as messagebox
-        if messagebox.askyesno("Eliminar búsqueda", f"¿Eliminar búsqueda '{search.get('query', '')[:50]}'?"):
-            self.history_service.delete_search_history(search["search_id"])
-            self._historial_cargar_busquedas()
+        with operation_log(logger, "historial_eliminar_busqueda", search_id=search.get("search_id", "")):
+            import tkinter.messagebox as messagebox
+            if messagebox.askyesno("Eliminar búsqueda", f"¿Eliminar búsqueda '{search.get('query', '')[:50]}'?"):
+                self.history_service.delete_search_history(search["search_id"])
+                self._historial_cargar_busquedas()
 
     def _historial_limpiar_busquedas(self):
-        import tkinter.messagebox as messagebox
-        if messagebox.askyesno("Limpiar historial", "¿Eliminar todo el historial de búsquedas? Esta acción no se puede deshacer."):
-            count = self.history_service.clear_search_history()
-            self._historial_cargar_busquedas()
-            self._show_error(f"Se eliminaron {count} búsquedas", "success")
+        with operation_log(logger, "historial_limpiar_busquedas"):
+            import tkinter.messagebox as messagebox
+            if messagebox.askyesno("Limpiar historial", "¿Eliminar todo el historial de búsquedas? Esta acción no se puede deshacer."):
+                count = self.history_service.clear_search_history()
+                self._historial_cargar_busquedas()
+                self._show_error(f"Se eliminaron {count} búsquedas", "success")
 
     def _historial_limpiar_conversaciones(self):
-        import tkinter.messagebox as messagebox
-        if messagebox.askyesno("Limpiar historial", "¿Eliminar todo el historial de conversaciones? Esta acción no se puede deshacer."):
-            count = self.history_service.clear_conversation_sessions()
-            self._historial_cargar_conversaciones()
-            self._show_error(f"Se eliminaron {count} conversaciones", "success")
+        with operation_log(logger, "historial_limpiar_conversaciones"):
+            import tkinter.messagebox as messagebox
+            if messagebox.askyesno("Limpiar historial", "¿Eliminar todo el historial de conversaciones? Esta acción no se puede deshacer."):
+                count = self.history_service.clear_conversation_sessions()
+                self._historial_cargar_conversaciones()
+                self._show_error(f"Se eliminaron {count} conversaciones", "success")
 
     # --- Operaciones ---
     def _historial_cargar_operaciones(self, append=False):
