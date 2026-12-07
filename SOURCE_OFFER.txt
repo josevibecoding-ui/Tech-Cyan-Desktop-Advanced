@@ -1,0 +1,74 @@
+Oferta de Código Fuente - Tech Cyan Desktop Advanced
+===================================================
+
+Este software incluye componentes licenciados bajo la **GNU Affero General Public License v3.0 (AGPL-3.0)**,
+específicamente **PyMuPDF (fitz)** que se usa como fallback para extracción de PDF.
+
+De conformidad con la Sección 13 de la GNU Affero General Public License versión 3 (AGPL-3.0),
+se ofrece el código fuente completo correspondiente a los componentes AGPL incluidos en esta distribución.
+
+---
+
+## Código Fuente Disponible
+
+El código fuente completo de **Tech Cyan Desktop Advanced** y sus dependencias AGPL está disponible en:
+
+**Repositorio Git:**
+```
+https://github.com/TuOrganizacion/Tech-Cyan-Desktop-Advanced
+```
+
+**Clonar el repositorio:**
+```bash
+git clone https://github.com/TuOrganizacion/Tech-Cyan-Desktop-Advanced.git
+cd Tech-Cyan-Desktop-Advanced
+```
+
+---
+
+## Componentes AGPL Incluidos
+
+| Componente | Licencia | Ubicación en el repo |
+|------------|----------|---------------------|
+| PyMuPDF (fitz) | AGPL-3.0 | `vendor/document_engine/` (dependencia externa) |
+| Tech Cyan Desktop Advanced | AGPL-3.0 (proyecto completo) | Todo el repositorio |
+
+---
+
+## Cómo Obtener el Código Fuente
+
+1. **Desde GitHub (recomendado):**
+   - Visita: https://github.com/TuOrganizacion/Tech-Cyan-Desktop-Advanced
+   - Descarga el ZIP o clona el repositorio
+
+2. **Solicitud por escrito:**
+   Si no puedes acceder al repositorio Git, puedes solicitar el código fuente enviando un correo a:
+   ```
+   source-request@techcyan.example.com
+   ```
+   Incluye:
+   - Nombre del software: "Tech Cyan Desktop Advanced"
+   - Versión: [ver archivo VERSION o pyproject.toml]
+   - Tu información de contacto
+
+   Proporcionaremos el código fuente en un plazo de 30 días, sin cargo adicional más allá del costo razonable de distribución física (si aplica).
+
+---
+
+## Cumplimiento AGPL-3.0
+
+Esta oferta cumple con los requisitos de la **Sección 13 de la GNU AGPL v3.0**, que establece que si modificas el programa, debes ofrecer el código fuente modificado a los usuarios que interactúan con él remotamente a través de una red informática.
+
+En el caso de Tech Cyan Desktop Advanced (aplicación de escritorio), la interacción es local, pero como se incluye PyMuPDF (AGPL), se ofrece el código fuente completo de manera proactiva.
+
+---
+
+## Contacto
+
+Para consultas sobre licencias o código fuente:
+- **Email:** legal@techcyan.example.com
+- **Repositorio:** https://github.com/TuOrganizacion/Tech-Cyan-Desktop-Advanced
+
+---
+
+*Esta oferta es válida por al menos 3 años desde la fecha de distribución del binario, o mientras se ofrezca soporte para la versión correspondiente, lo que sea más largo.*

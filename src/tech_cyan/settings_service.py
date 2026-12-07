@@ -413,6 +413,14 @@ class SettingsService:
         """
         return self.repo.delete_operation_history(operation_id)
 
+    def clear_operation_history(self) -> int:
+        """Eliminar todo el historial de operaciones.
+
+        Returns:
+            Número de registros eliminados.
+        """
+        return self.repo.clear_operation_history()
+
     # --- Operation Status Markers ---
     def mark_operation_running(self, operation_id: str) -> bool:
         """Marcar operación como RUNNING."""

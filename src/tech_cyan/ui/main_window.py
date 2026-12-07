@@ -343,9 +343,9 @@ class MainWindow(ctk.CTk):
             ("busqueda", "🔍  Búsqueda", self._show_busqueda),
             ("preguntar", "💬  Preguntar", self._show_preguntar),
             ("procesamiento", "⚙️  Procesamiento", self._show_procesamiento),
+            ("historial", "🕘  Historial", self._show_historial),
             ("mantenimiento", "🛠️  Mantenimiento", self._show_mantenimiento),
             ("configuracion", "⚙️  Configuración", self._show_configuracion),
-            ("historial", "🕘  Historial", self._show_historial),
         ]
 
         for i, (key, text, cmd) in enumerate(nav_items):
@@ -826,6 +826,7 @@ class MainWindow(ctk.CTk):
         self.historial_ops_tipo_filtro.set("Todas")
         self.historial_ops_tipo_filtro.pack(side="left", padx=4)
         ModernButton(filtros, text="📥 Exportar CSV", variant="secondary", command=self._historial_exportar_operaciones, width=140).pack(side="left", padx=4)
+        ModernButton(filtros, text="🗑️ Eliminar operaciones", variant="destructive", command=self._historial_limpiar_operaciones, width=160).pack(side="left", padx=4)
         self.historial_ops_frame = ctk.CTkScrollableFrame(frame, fg_color=COLORS["bg_secondary"], border_width=1, border_color=COLORS["border"], corner_radius=10)
         self.historial_ops_frame.grid(row=1, column=0, sticky="nsew")
         self.historial_ops_frame.grid_columnconfigure(0, weight=1)
@@ -2628,7 +2629,15 @@ class MainWindow(ctk.CTk):
     def _historial_confirmar_eliminar_operacion(self, op: dict):
         import tkinter.messagebox as messagebox
         if messagebox.askyesno("Eliminar operación", f"¿Eliminar registro de '{op.get('display_name', '')}'?"):
-            pass
+            try:
+                op_id = op.get("operation_id")
+                if op_id and self.history_service.delete_operation(op_id):
+                    self._show_error("Operación eliminada", "success")
+                    self._historial_cargar_operaciones()
+                else:
+                    self._show_error("Error eliminando la operación")
+            except Exception as e:
+                self._show_error(f"Error eliminando operación: {e}")
 
     def _historial_exportar_operaciones(self):
         ops = self.history_service.get_operation_history(limit=1000)
@@ -2661,6 +2670,17 @@ class MainWindow(ctk.CTk):
             self._show_error(f"Exportado a {path}", "success")
         except Exception as e:
             self._show_error(f"Error exportando: {e}")
+
+    def _historial_limpiar_operaciones(self):
+        """Elimina todo el historial de operaciones."""
+        import tkinter.messagebox as messagebox
+        if messagebox.askyesno("Eliminar operaciones", "¿Eliminar TODO el historial de operaciones? Esta acción no se puede deshacer."):
+            try:
+                deleted = self.history_service.clear_operation_history()
+                self._show_error(f"Se eliminaron {deleted} registros de operaciones", "success")
+                self._historial_cargar_operaciones()
+            except Exception as e:
+                self._show_error(f"Error eliminando operaciones: {e}")
 
 
 def main():

@@ -208,7 +208,7 @@ class HistoryService:
                             date_from: Optional[str] = None,
                             date_to: Optional[str] = None,
                             query_contains: Optional[str] = None) -> List[Dict[str, Any]]:
-        history = self.settings.get_search_history(
+        history = self.repo.get_search_history(
             limit=limit, offset=offset, search_type=search_type,
             date_from=date_from, date_to=date_to, query_contains=query_contains
         )
@@ -391,6 +391,14 @@ class HistoryService:
             True si el registro existía y se eliminó.
         """
         return self.settings.delete_operation_history(operation_id)
+
+    def clear_operation_history(self) -> int:
+        """Elimina todo el historial de operaciones.
+
+        Returns:
+            Número de registros eliminados.
+        """
+        return self.settings.clear_operation_history()
 
     # --- Operation Status Markers ---
     def mark_operation_running(self, operation_id: str) -> bool:

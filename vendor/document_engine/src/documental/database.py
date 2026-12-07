@@ -1411,6 +1411,19 @@ class Repository:
                 logger.warning(f"Error eliminando operación {operation_id}: {e}")
                 return False
 
+    def clear_operation_history(self, conn=None) -> int:
+        """Eliminar todo el historial de operaciones. Retorna el número de filas eliminadas."""
+        c = conn if conn is not None else self.conn
+        with self._lock:
+            try:
+                cur = c.execute("DELETE FROM operation_history")
+                if conn is None:
+                    self.conn.commit()
+                return cur.rowcount
+            except Exception as e:
+                logger.warning(f"Error limpiando historial de operaciones: {e}")
+                return 0
+
     def get_operation_history(self, operation_type: Optional[str] = None, limit: int = 50, conn=None) -> List[Dict[str, Any]]:
         c = conn if conn is not None else self.conn
         with self._lock:
