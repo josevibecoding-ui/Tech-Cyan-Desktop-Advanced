@@ -1293,10 +1293,10 @@ class Repository:
                     where_clauses.append("search_type = ?")
                     params.append(search_type)
                 if date_from:
-                    where_clauses.append("date(created_at) >= date(?)")
+                    where_clauses.append("date(datetime(created_at, 'localtime')) >= date(?)")
                     params.append(date_from)
                 if date_to:
-                    where_clauses.append("date(created_at) <= date(?)")
+                    where_clauses.append("date(datetime(created_at, 'localtime')) <= date(?)")
                     params.append(date_to)
                 if query_contains:
                     where_clauses.append("query LIKE ?")

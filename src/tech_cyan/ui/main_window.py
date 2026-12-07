@@ -18,6 +18,10 @@ if str(VENDOR_PATH) not in sys.path:
 from documental.document_engine_adapter import DocumentEngineAdapter
 from documental.models import OperationResult
 
+# Configurar logging al inicio
+from tech_cyan.logging_setup import setup_logging
+setup_logging()
+
 
 # ─── Paleta Modern Dark / Tech Cyan ───
 COLORS = {
@@ -90,7 +94,7 @@ class ModernCard(ctk.CTkFrame):
 
 class ModernButton(ctk.CTkButton):
     """Botón moderno con estados visuales consistentes."""
-    def __init__(self, master, variant="primary", font=None, **kwargs):
+    def __init__(self, master, variant="primary", font=None, tooltip=None, **kwargs):
         self.variant = variant
         colors = self._get_colors(variant)
         super().__init__(
@@ -98,6 +102,7 @@ class ModernButton(ctk.CTkButton):
             fg_color=colors["fg"],
             hover_color=colors["hover"],
             text_color=colors["text"],
+            text_color_disabled=colors.get("text_disabled", colors["text"]),
             border_width=colors.get("border_width", 0),
             # customtkinter 6.x rechaza "transparent" en border_color.
             border_color=colors.get("border_color", COLORS["bg_primary"]),
@@ -106,25 +111,31 @@ class ModernButton(ctk.CTkButton):
             height=38,
             **kwargs
         )
+        if tooltip:
+            ToolTip(self, tooltip)
 
     def _get_colors(self, variant):
         variants = {
-            "primary":      {"fg": COLORS["cyan_primary"],      "hover": COLORS["cyan_secondary"], "text": COLORS["bg_primary"]},
-            "secondary":    {"fg": COLORS["bg_card"],           "hover": COLORS["bg_card_hover"],   "text": COLORS["text_primary"], "border_width": 1, "border_color": COLORS["border"]},
-            "success":      {"fg": COLORS["success"],           "hover": "#2EB87A",                 "text": COLORS["bg_primary"]},
-            "warning":      {"fg": COLORS["warning"],           "hover": "#D4A03A",                 "text": COLORS["bg_primary"]},
-            "error":        {"fg": COLORS["error"],             "hover": "#D45A60",                 "text": COLORS["text_primary"]},
-            "destructive":  {"fg": COLORS["destructive"],       "hover": COLORS["destructive_hover"], "text": COLORS["text_primary"]},
-            "ghost":        {"fg": "transparent",               "hover": COLORS["bg_card"],         "text": COLORS["text_secondary"], "border_width": 1, "border_color": COLORS["border"]},
+            "primary":      {"fg": COLORS["cyan_primary"],      "hover": COLORS["cyan_secondary"], "text": COLORS["bg_primary"], "text_disabled": COLORS["text_muted"]},
+            "secondary":    {"fg": COLORS["bg_card"],           "hover": COLORS["bg_card_hover"],   "text": COLORS["text_primary"], "text_disabled": COLORS["text_muted"], "border_width": 1, "border_color": COLORS["border"]},
+            "success":      {"fg": COLORS["success"],           "hover": "#2EB87A",                 "text": COLORS["bg_primary"], "text_disabled": COLORS["bg_primary"]},
+            "warning":      {"fg": COLORS["warning"],           "hover": "#D4A03A",                 "text": COLORS["text_primary"], "text_disabled": COLORS["text_primary"]},
+            "error":        {"fg": COLORS["error"],             "hover": "#D45A60",                 "text": COLORS["text_primary"], "text_disabled": COLORS["text_primary"]},
+            "destructive":  {"fg": COLORS["destructive"],       "hover": COLORS["destructive_hover"], "text": COLORS["bg_primary"], "text_disabled": COLORS["bg_primary"]},
+            "ghost":        {"fg": "transparent",               "hover": COLORS["bg_card"],         "text": COLORS["text_secondary"], "text_disabled": COLORS["text_muted"], "border_width": 1, "border_color": COLORS["border"]},
         }
         return variants.get(variant, variants["primary"])
 
     def set_loading(self, loading: bool):
         if loading:
+            if not hasattr(self, "_original_text"):
+                self._original_text = self.cget("text")
             self.configure(state="disabled", text="⏳ Procesando...")
         else:
             self.configure(state="normal")
-
+            if hasattr(self, "_original_text"):
+                self.configure(text=self._original_text)
+                del self._original_text
 
 class SidebarButton(ctk.CTkButton):
     """Botón de navegación lateral con estado activo."""
@@ -254,6 +265,10 @@ class MainWindow(ctk.CTk):
         self._cleanup_auth_token: Optional[object] = None
         self._last_completed_token: Optional[int] = None
         self._outcome_communicated: bool = False
+        self._engine_status_refreshing: bool = False
+        self._operation_running: bool = False  # Lock unificado para operaciones de motor (procesamiento + mantenimiento)
+        self._maintenance_running: bool = False  # Alias para compatibilidad con tests existentes
+        self._proc_buttons: Dict[str, ModernButton] = {}  # Referencias a botones de procesamiento
 
         # Referencias a vistas y botones de navegación
         self._nav_buttons: Dict[str, SidebarButton] = {}
@@ -285,6 +300,9 @@ class MainWindow(ctk.CTk):
             # Primero crear adapter sin credential_service
             self.adapter = DocumentEngineAdapter()
             self.settings_service = self.adapter.get_settings_service()
+            # HistoryService para historial de conversaciones, búsquedas y operaciones
+            from tech_cyan.history_service import HistoryService
+            self.history_service = HistoryService(self.settings_service)
             # CredentialService para Windows Credential Manager (A8) - inyectar settings_service
             from tech_cyan.settings_service import CredentialService
             self.credential_service = CredentialService(settings_service=self.settings_service)
@@ -602,6 +620,8 @@ class MainWindow(ctk.CTk):
 
         btn = ModernButton(card, text=f"Ejecutar {title}", variant=variant, command=cmd)
         btn.grid(row=3, column=0, padx=24, pady=(0, 20), sticky="ew")
+        # Guardar referencia al botón para poder deshabilitarlo durante operaciones
+        self._proc_buttons[title] = btn
         return card
 
     def _create_vista_mantenimiento(self):
@@ -611,9 +631,15 @@ class MainWindow(ctk.CTk):
 
         header = ctk.CTkFrame(frame, fg_color="transparent")
         header.grid(row=0, column=0, sticky="ew", pady=(0, 24))
-        ctk.CTkLabel(header, text="Mantenimiento del Motor", font=self.FONTS["view_title"], text_color=COLORS["text_primary"]).pack(side="left")
+        header.grid_columnconfigure(1, weight=1)
+        ctk.CTkLabel(header, text="Mantenimiento del Motor", font=self.FONTS["view_title"], text_color=COLORS["text_primary"]).grid(row=0, column=0, sticky="w")
         self.maint_engine_status = StatusIndicator(header, "Consultando...", "processing")
-        self.maint_engine_status.pack(side="right")
+        self.maint_engine_status.grid(row=0, column=1, sticky="e", padx=(8, 0))
+        self.btn_refresh_engine_status = ModernButton(
+            header, text="🔄 Actualizar Estado", variant="ghost", width=160,
+            command=self._on_refresh_engine_status
+        )
+        self.btn_refresh_engine_status.grid(row=0, column=2, padx=(8, 0), sticky="e")
 
         # Tarjetas de operaciones de mantenimiento
         maint_actions = [
@@ -743,39 +769,30 @@ class MainWindow(ctk.CTk):
         toolbar = ctk.CTkFrame(frame, fg_color="transparent")
         toolbar.grid(row=0, column=0, sticky="ew", pady=(0, 12))
         toolbar.grid_columnconfigure(1, weight=1)
-        ctk.CTkLabel(toolbar, text="Conversaciones", font=self.FONTS["view_title"], text_color=COLORS["text_primary"]).pack(side="left")
+        ctk.CTkLabel(toolbar, text="Historial de Conversaciones", font=self.FONTS["view_title"], text_color=COLORS["text_primary"]).pack(side="left")
         actions = ctk.CTkFrame(toolbar, fg_color="transparent")
         actions.pack(side="right")
-        ModernButton(actions, text="➕ Nuevo chat", variant="primary", command=self._historial_nuevo_chat).pack(side="left", padx=4)
-        ModernButton(actions, text="🗑️ Eliminar", variant="destructive", command=self._historial_confirmar_eliminar, width=100).pack(side="left", padx=4)
+        ModernButton(actions, text="🗑️ Limpiar historial", variant="destructive", command=self._historial_limpiar_conversaciones, width=160).pack(side="left", padx=4)
 
-        # Left: lista de conversaciones
-        left = ctk.CTkScrollableFrame(frame, fg_color=COLORS["bg_secondary"], border_width=1, border_color=COLORS["border"], corner_radius=10)
-        left.grid(row=1, column=0, sticky="nsew")
-        left.grid_columnconfigure(0, weight=1)
-        self.historial_conv_list_frame = left
+        # Filter bar
+        filter_bar = ctk.CTkFrame(frame, fg_color="transparent")
+        filter_bar.grid(row=1, column=0, sticky="ew", pady=(0, 8))
+        filter_bar.grid_columnconfigure(1, weight=1)
+        ctk.CTkLabel(filter_bar, text="Buscar:", font=self.FONTS["body_small"], text_color=COLORS["text_secondary"]).pack(side="left", padx=(0, 4))
+        self.historial_conv_search_entry = ctk.CTkEntry(filter_bar, placeholder_text="Filtrar por texto de la pregunta...", width=200, font=self.FONTS["body_small"], fg_color=COLORS["bg_card"], border_color=COLORS["border"], text_color=COLORS["text_primary"])
+        self.historial_conv_search_entry.pack(side="left", padx=4)
+        self.historial_conv_search_entry.bind("<Return>", lambda e: self._historial_cargar_conversaciones())
+        # Provider filter
+        ctk.CTkLabel(filter_bar, text="Proveedor:", font=self.FONTS["body_small"], text_color=COLORS["text_secondary"]).pack(side="left", padx=(12, 4))
+        self.historial_conv_provider_filtro = ctk.CTkComboBox(filter_bar, values=["Todos", "mock", "api"], width=100, font=self.FONTS["body_small"], command=lambda _: self._historial_cargar_conversaciones())
+        self.historial_conv_provider_filtro.set("Todos")
+        self.historial_conv_provider_filtro.pack(side="left", padx=4)
+        ModernButton(filter_bar, text="Aplicar", variant="primary", command=self._historial_cargar_conversaciones, width=80).pack(side="left", padx=4)
 
-        # Right: chat
-        right = ctk.CTkFrame(frame, fg_color=COLORS["bg_primary"])
-        right.grid(row=1, column=0, sticky="nsew")
-        right.grid_columnconfigure(0, weight=1)
-        right.grid_rowconfigure(1, weight=1)
-        chat_header = ctk.CTkFrame(right, fg_color="transparent")
-        chat_header.grid(row=0, column=0, sticky="ew", pady=(0, 12))
-        chat_header.grid_columnconfigure(0, weight=1)
-        self.historial_chat_title = ctk.CTkLabel(chat_header, text="Selecciona una conversación", font=self.FONTS["card_title"], text_color=COLORS["text_primary"])
-        self.historial_chat_title.grid(row=0, column=0, sticky="w")
-        self.historial_chat_messages = ctk.CTkScrollableFrame(right, fg_color=COLORS["bg_primary"], border_width=0)
-        self.historial_chat_messages.grid(row=1, column=0, sticky="nsew", padx=16, pady=(0, 12))
-        self.historial_chat_messages.grid_columnconfigure(0, weight=1)
-        chat_input = ctk.CTkFrame(right, fg_color="transparent")
-        chat_input.grid(row=2, column=0, sticky="ew", pady=(0, 12))
-        chat_input.grid_columnconfigure(0, weight=1)
-        self.historial_chat_input = ctk.CTkTextbox(chat_input, height=80, font=self.FONTS["body"], fg_color=COLORS["bg_card"], text_color=COLORS["text_primary"], border_width=1, border_color=COLORS["border"])
-        self.historial_chat_input.grid(row=0, column=0, sticky="ew", padx=(0, 12))
-        self.historial_chat_input.bind("<Return>", lambda e: self._historial_enviar_mensaje() if not (e.state & 0x1) else None)
-        self.historial_chat_input.bind("<Shift-Return>", lambda e: None)
-        ModernButton(chat_input, text="Enviar", variant="primary", command=self._historial_enviar_mensaje, width=100).grid(row=0, column=1, padx=(8, 0))
+        # Lista de conversaciones
+        self.historial_conv_list_frame = ctk.CTkScrollableFrame(frame, fg_color=COLORS["bg_secondary"], border_width=1, border_color=COLORS["border"], corner_radius=10)
+        self.historial_conv_list_frame.grid(row=1, column=0, sticky="nsew")
+        self.historial_conv_list_frame.grid_columnconfigure(0, weight=1)
 
         self._historial_cargar_conversaciones()
 
@@ -853,7 +870,7 @@ class MainWindow(ctk.CTk):
 
     # ─── Engine Status ───
     def _refresh_engine_status(self):
-        if not self.adapter:
+        if not self.adapter or self._maintenance_running:
             return
         def do_status():
             try:
@@ -864,6 +881,11 @@ class MainWindow(ctk.CTk):
         threading.Thread(target=do_status, daemon=True).start()
 
     def _display_engine_status(self, result: OperationResult):
+        # Limpiar loading y flag independientemente del resultado
+        self._engine_status_refreshing = False
+        self.maint_engine_status.set_loading(False)
+        self.inicio_engine_status.set_loading(False)
+
         if not result.success or not result.data:
             return
         data = result.data
@@ -886,17 +908,29 @@ class MainWindow(ctk.CTk):
     def _refresh_documents(self):
         if not self.adapter:
             return
+        if self._operation_running:
+            self._show_error("Operación en curso. Espere a que finalice.")
+            return
         # Usar property pública collection_root (A4) en lugar de método privado
         collection_root = self.adapter.collection_root
         if not collection_root and not self.settings_service.get_collection_root():
             self._job_queue.put(("error", "Configure la colección en Configuración"))
             return
+
+        if self._maintenance_running:
+            self._show_error("Operación en curso. Espere a que finalice.")
+            return
+
+        # Deshabilitar botones de procesamiento (el escaneo usa scan_collection)
+        self._set_proc_buttons_state("disabled")
+
         def load_docs():
             try:
                 result = self.adapter.scan_collection()
                 self._job_queue.put(("documents_loaded", result))
             except Exception as e:
                 self._job_queue.put(("error", str(e)))
+
         threading.Thread(target=load_docs, daemon=True).start()
         self._set_docs_loading(True)
 
@@ -916,6 +950,8 @@ class MainWindow(ctk.CTk):
 
     def _display_documents(self, result: OperationResult):
         self._set_docs_loading(False)
+        # Restaurar botones de procesamiento (el escaneo usa scan_collection)
+        self._set_proc_buttons_state("normal")
         if not result.success:
             error_label = ctk.CTkLabel(self.docs_list_frame, text=f"Error: {result.message}", font=self.FONTS["body"], text_color=COLORS["error"])
             error_label.grid(row=0, column=0, padx=40, pady=60)
@@ -1104,12 +1140,30 @@ class MainWindow(ctk.CTk):
         if not question or not self.adapter:
             return
         provider = self.provider_var.get()
+        
+        # Create conversation session and save user's question
+        if self.history_service:
+            try:
+                self._current_conversation_session_id = self.history_service.create_conversation_session(
+                    title=question[:80] + ("..." if len(question) > 80 else ""),
+                    provider_mode=provider
+                )
+                self.history_service.add_conversation_message(
+                    session_id=self._current_conversation_session_id,
+                    role="user",
+                    content=question,
+                    provider_mode=provider
+                )
+            except Exception as e:
+                logging.getLogger(__name__).warning(f"Failed to save user question to history: {e}")
+                self._current_conversation_session_id = None
+        
         def do_ask():
             try:
                 result = self.adapter.ask_document_question(question, provider=provider)
                 self._job_queue.put(("ask_result", result))
             except Exception as e:
-                self._job_queue.put(("error", str(e)))
+                self._job_queue.put(("ask_error", str(e)))
         threading.Thread(target=do_ask, daemon=True).start()
         self.btn_ask_submit.set_loading(True)
         self.ask_result.configure(state="normal")
@@ -1123,7 +1177,23 @@ class MainWindow(ctk.CTk):
         self.ask_result.delete("1.0", "end")
 
         if not result.success:
-            self.ask_result.insert("1.0", f"Error: {result.message}")
+            # Check if it's an authorization error
+            if "autorizado" in result.message.lower() or "autorizado" in result.message.lower():
+                self.ask_result.insert("1.0", "⚠ Proveedor API no autorizado.\n\n")
+                self.ask_result.insert("end", result.message)
+                self.ask_result.insert("end", "\n\n")
+                # Add "Configurar API" button
+                btn_frame = ctk.CTkFrame(self.ask_result, fg_color="transparent")
+                self.ask_result.window_create("end", window=btn_frame)
+                ModernButton(
+                    btn_frame,
+                    text="⚙ Configurar API",
+                    variant="primary",
+                    command=self._on_configure_ai,
+                    width=160
+                ).pack(side="left", padx=8)
+            else:
+                self.ask_result.insert("1.0", f"Error: {result.message}")
         else:
             data = result.data or {}
             answer = data.get("answer", "Sin respuesta")
@@ -1144,12 +1214,53 @@ class MainWindow(ctk.CTk):
             if warnings:
                 output.append(""); output.append("Avisos: " + "; ".join(warnings))
             self.ask_result.insert("1.0", "\n".join(output))
+        
+        # Save assistant response to history
+        if self.history_service and self._current_conversation_session_id:
+            try:
+                self.history_service.add_conversation_message(
+                    session_id=self._current_conversation_session_id,
+                    role="assistant",
+                    content=answer if result.success else f"Error: {result.message}",
+                    evidence=evidence if result.success else None,
+                    citations=citations if result.success else None,
+                    provider_mode=provider if result.success else None,
+                    warnings=warnings if result.success else None,
+                    tokens_used=None
+                )
+            except Exception as e:
+                logging.getLogger(__name__).warning(f"Failed to save assistant response to history: {e}")
+        
         self.ask_result.configure(state="disabled")
 
     def _clear_ask(self):
         self.ask_entry.delete("1.0", "end")
         self.ask_result.configure(state="normal")
         self.ask_result.delete("1.0", "end")
+        self.ask_result.configure(state="disabled")
+
+    def _display_ask_error(self, error_msg: str):
+        """Muestra error de pregunta con botón para configurar API si es error de autorización."""
+        self.btn_ask_submit.set_loading(False)
+        self.ask_result.configure(state="normal")
+        self.ask_result.delete("1.0", "end")
+        
+        if "autorizado" in error_msg.lower() or "autorizado" in error_msg.lower():
+            self.ask_result.insert("1.0", "⚠ Proveedor API no autorizado.\n\n")
+            self.ask_result.insert("end", error_msg)
+            self.ask_result.insert("end", "\n\n")
+            # Add "Configurar API" button
+            btn_frame = ctk.CTkFrame(self.ask_result, fg_color="transparent")
+            self.ask_result.window_create("end", window=btn_frame)
+            ModernButton(
+                btn_frame,
+                text="⚙ Configurar API",
+                variant="primary",
+                command=self._on_configure_ai,
+                width=160
+            ).pack(side="left", padx=8)
+        else:
+            self.ask_result.insert("1.0", f"Error: {error_msg}")
         self.ask_result.configure(state="disabled")
 
     # ─── Procesamiento ───
@@ -1173,6 +1284,8 @@ class MainWindow(ctk.CTk):
             self._show_error("Operación en curso. Espere a que finalice.")
             return
 
+        # Deshabilitar botones de procesamiento (el escaneo usa scan_collection)
+        self._set_proc_buttons_state("disabled")
         self.proc_progress_card.grid()
         self.proc_progress_bar.set(0.1)
         self.proc_status.configure(text=f"Iniciando {title}...")
@@ -1182,7 +1295,7 @@ class MainWindow(ctk.CTk):
                 result = func()
                 self._job_queue.put(("processing_result", (op_key, title, result)))
             except Exception as e:
-                self._job_queue.put(("error", str(e)))
+                self._job_queue.put(("processing_error", str(e)))
         threading.Thread(target=do_work, daemon=True).start()
 
     def _display_processing_result(self, data: tuple):
@@ -1195,6 +1308,16 @@ class MainWindow(ctk.CTk):
         else:
             self.proc_status.configure(text=f"Error en {title}", text_color=COLORS["error"])
             self._add_op_to_history(f"❌ {title}: {result.message}")
+        # Restaurar botones
+        self._set_proc_buttons_state("normal")
+
+    def _set_proc_buttons_state(self, state: str):
+        """Habilita/deshabilita todos los botones de procesamiento."""
+        for btn in self._proc_buttons.values():
+            try:
+                btn.configure(state=state)
+            except Exception:
+                pass
 
     def _add_op_to_history(self, text: str):
         self.inicio_ops_list.configure(state="normal")
@@ -1321,13 +1444,25 @@ class MainWindow(ctk.CTk):
                     logging.getLogger(__name__).warning("no se pudo cerrar el diálogo: %s", e)
         return confirmed["value"]
 
+    def _on_refresh_engine_status(self):
+        """Solicita actualización manual del estado del motor con feedback visual."""
+        if not self.adapter or self._maintenance_running or self._engine_status_refreshing:
+            return
+        self._engine_status_refreshing = True
+        # Activar loading en indicadores de estado
+        self.maint_engine_status.set_loading(True)
+        self.inicio_engine_status.set_loading(True)
+        self.sidebar_status.set_status("Actualizando estado del motor...", "processing")
+        # Lanzar refresh
+        self._refresh_engine_status()
+
     def _run_maintenance(self, operation: str, display_name: str, op_func):
         if self._closing:
             return
         if not self.adapter:
             self._show_error("Motor documental no disponible")
             return
-        if self._maintenance_running:
+        if self._operation_running:
             self._show_error("Operación en curso. Espere a que finalice.")
             return
 
@@ -1341,7 +1476,8 @@ class MainWindow(ctk.CTk):
         # Token de operación
         self._operation_token += 1
         self._current_operation_token = self._operation_token
-        self._maintenance_running = True
+        self._operation_running = True
+        self._maintenance_running = True  # Alias para compatibilidad con tests
         self._worker_finished_event.clear()
         self._outcome_communicated = False
 
@@ -1403,12 +1539,14 @@ class MainWindow(ctk.CTk):
             self._maintenance_thread = threading.Thread(target=do_maintenance, daemon=True)
             self._maintenance_thread.start()
         except Exception as e:
+            self._operation_running = False
             self._maintenance_running = False
             self._maintenance_thread = None
             self._reset_maintenance_buttons()
             self._show_error(f"Error al iniciar operación: {e}")
 
     def _reset_maintenance_buttons(self):
+        self._operation_running = False
         self._maintenance_running = False
         for attr in _MAINT_BUTTON_NAMES:
             btn = getattr(self, attr, None)
@@ -1576,6 +1714,14 @@ class MainWindow(ctk.CTk):
     # ─── Configuración ───
     def _refresh_config(self):
         self._refresh_engine_status()
+        # Leer modo de proveedor actual de la fuente de verdad (settings_service)
+        if self.settings_service and self.adapter:
+            provider_mode = self.adapter.provider_mode if self.adapter else "mock"
+            # Actualizar label de Configuración
+            if hasattr(self, 'config_engine_info'):
+                self.config_engine_info.configure(text=f"Versión: 1.0 | BD: {self.settings_service.get_collection_root() or 'No configurada'}")
+            if hasattr(self, 'provider_var'):
+                self.provider_var.set(provider_mode)
 
     def _on_select_collection(self):
         # Usar tkinter filedialog
@@ -1862,6 +2008,8 @@ class MainWindow(ctk.CTk):
                         self._display_search_results(data)
                     elif msg_type == "ask_result":
                         self._display_ask_result(data)
+                    elif msg_type == "ask_error":
+                        self._display_ask_error(data)
                     elif msg_type == "maintenance_result":
                         self._display_maintenance_result(data)
                     elif msg_type == "engine_status":
@@ -1870,7 +2018,16 @@ class MainWindow(ctk.CTk):
                         self._display_doc_detail(data)
                     elif msg_type == "processing_result":
                         self._display_processing_result(data)
+                    elif msg_type == "processing_error":
+                        # Error en procesamiento: restaurar botones y mostrar error
+                        self._set_proc_buttons_state("normal")
+                        self._show_error(data)
                     elif msg_type == "error":
+                        # Si estábamos refrescando estado del motor, limpiar loading
+                        if self._engine_status_refreshing:
+                            self._engine_status_refreshing = False
+                            self.maint_engine_status.set_loading(False)
+                            self.inicio_engine_status.set_loading(False)
                         self._show_error(data)
                     elif msg_type == "worker_finished":
                         if isinstance(data, tuple) and len(data) == 2:
@@ -1908,9 +2065,17 @@ class MainWindow(ctk.CTk):
                 self.after(100, self._process_job_queue)
 
     def _show_error(self, message: str):
-        self.sidebar_status.set_status(f"Error: {message}", "error")
-        # También en status bar principal si existe
-        logging.getLogger(__name__).error(message)
+        # Evitar recursión infinita si el logging falla
+        try:
+            self.sidebar_status.set_status(f"Error: {message}", "error")
+        except Exception:
+            pass
+        # Log sin usar el logger que podría causar recursión
+        try:
+            import sys
+            sys.stderr.write(f"ERROR: {message}\n")
+        except Exception:
+            pass
 
     # ─── Cierre Coordinado ───
     def on_closing(self):
@@ -2037,20 +2202,31 @@ class MainWindow(ctk.CTk):
     def _historial_cargar_conversaciones(self):
         for widget in self.historial_conv_list_frame.winfo_children():
             widget.destroy()
-        sessions = self.history_service.get_conversation_sessions(include_archived=False)
-        if not sessions:
-            empty = ctk.CTkLabel(self.historial_conv_list_frame, text="Sin conversaciones aún", font=self.FONTS["body"], text_color=COLORS["text_secondary"])
+        try:
+            sessions = self.history_service.get_conversation_sessions(include_archived=False)
+            # Client-side filtering
+            query = self.historial_conv_search_entry.get().strip().lower() if hasattr(self, 'historial_conv_search_entry') else ""
+            provider_filtro = self.historial_conv_provider_filtro.get() if hasattr(self, 'historial_conv_provider_filtro') else "Todos"
+            if query:
+                sessions = [s for s in sessions if query in s.get("title", "").lower()]
+            if provider_filtro != "Todos":
+                sessions = [s for s in sessions if s.get("provider_mode") == provider_filtro]
+            if not sessions:
+                empty = ctk.CTkLabel(self.historial_conv_list_frame, text="Sin conversaciones aún", font=self.FONTS["body"], text_color=COLORS["text_secondary"])
+                empty.grid(row=0, column=0, padx=20, pady=40)
+                return
+            for i, session in enumerate(sessions):
+                self._crear_conversacion_item(session, i)
+        except Exception as e:
+            empty = ctk.CTkLabel(self.historial_conv_list_frame, text=f"Error cargando conversaciones: {e}", font=self.FONTS["body"], text_color=COLORS["error"])
             empty.grid(row=0, column=0, padx=20, pady=40)
-            return
-        for i, session in enumerate(sessions):
-            self._crear_conversacion_item(session, i)
 
     def _crear_conversacion_item(self, session: dict, index: int):
         card = ModernCard(self.historial_conv_list_frame)
         card.grid(row=index, column=0, sticky="ew", padx=8, pady=4)
         card.grid_columnconfigure(1, weight=1)
         title = session.get("title", "Sin título")
-        ctk.CTkLabel(card, text=title, font=self.FONTS["body"], text_color=COLORS["text_primary"], anchor="w").grid(row=0, column=0, padx=12, pady=(10, 2), sticky="w")
+        ctk.CTkLabel(card, text=title, font=self.FONTS["body"], text_color=COLORS["text_primary"], anchor="w", wraplength=400).grid(row=0, column=0, padx=12, pady=(10, 2), sticky="w")
         updated = session.get("updated_at", "")[:16].replace("T", " ")
         count = session.get("message_count", 0)
         provider = session.get("provider_mode", "mock")
@@ -2062,11 +2238,76 @@ class MainWindow(ctk.CTk):
         ModernButton(btn_frame, text="🗑️", variant="ghost", width=30, command=lambda s=session: self._historial_confirmar_eliminar(s)).pack(side="left", padx=2)
 
     def _historial_abrir_conversacion(self, session: dict):
+        """Abre la conversación en la vista Preguntar mostrando la pregunta y respuesta guardadas."""
         session_id = session["session_id"]
-        self._current_conversation_session_id = session["session_id"]
-        self.historial_chat_title.configure(text=session.get("title", "Conversación"))
-        self.historial_chat_title.configure(text_color=COLORS["text_primary"])
-        self._historial_cargar_mensajes(session["session_id"])
+        self._switch_view("preguntar")
+        self.ask_entry.delete("1.0", "end")
+        self.ask_entry.insert("1.0", session.get("title", ""))
+        
+        # Load the conversation messages and show the last assistant response
+        messages = self.history_service.get_conversation_messages(session_id)
+        if messages:
+            # Find the last assistant message
+            for msg in reversed(messages):
+                if msg.get("role") == "assistant":
+                    self.ask_result.configure(state="normal")
+                    self.ask_result.delete("1.0", "end")
+                    
+                    # Format the answer with evidence/citations like _display_ask_result
+                    answer = msg.get("content", "")
+                    evidence = msg.get("evidence_json")
+                    citations = msg.get("citations_json")
+                    provider = msg.get("provider_mode", "mock")
+                    warnings = msg.get("warnings_json")
+                    
+                    if evidence:
+                        try:
+                            evidence_data = json.loads(evidence)
+                        except Exception:
+                            evidence_data = []
+                    else:
+                        evidence_data = []
+                    
+                    if citations:
+                        try:
+                            citations_data = json.loads(citations)
+                        except Exception:
+                            citations_data = {}
+                    else:
+                        citations_data = {}
+                    
+                    if warnings:
+                        try:
+                            warnings_data = json.loads(warnings)
+                        except Exception:
+                            warnings_data = []
+                    else:
+                        warnings_data = []
+                    
+                    output = [f"Modo: {provider}", "", answer]
+                    if evidence_data:
+                        output.append(""); output.append("Evidencia:")
+                        for e in evidence_data:
+                            eid = e.get("id", "?")
+                            text = e.get("text", "")[:300]
+                            output.append(f"  [{eid}] {text}")
+                    if citations_data.get("invalid"):
+                        output.append(""); output.append(f"⚠ Citas inválidas: {', '.join(citations_data['invalid'])}")
+                    if warnings_data:
+                        output.append(""); output.append("Avisos: " + "; ".join(warnings_data))
+                    
+                    # Add "Consulta guardada" header
+                    created_at = msg.get("created_at", "")[:16].replace("T", " ")
+                    provider_text = msg.get("provider_mode", "mock")
+                    header_text = f"Consulta guardada · {created_at} · {provider_text}"
+                    output.insert(0, header_text)
+                    output.insert(1, "")
+                    
+                    self.ask_result.insert("1.0", "\n".join(output))
+                    self.ask_result.configure(state="disabled")
+                    break
+
+        import json
 
     def _historial_cargar_mensajes(self, session_id: str):
         for widget in self.historial_chat_messages.winfo_children():
@@ -2216,19 +2457,59 @@ class MainWindow(ctk.CTk):
             self._historial_cargar_busquedas()
             self._show_error(f"Se eliminaron {count} búsquedas", "success")
 
+    def _historial_limpiar_conversaciones(self):
+        import tkinter.messagebox as messagebox
+        if messagebox.askyesno("Limpiar historial", "¿Eliminar todo el historial de conversaciones? Esta acción no se puede deshacer."):
+            count = self.history_service.clear_conversation_sessions()
+            self._historial_cargar_conversaciones()
+            self._show_error(f"Se eliminaron {count} conversaciones", "success")
+
     # --- Operaciones ---
-    def _historial_cargar_operaciones(self):
-        for widget in self.historial_ops_frame.winfo_children():
-            widget.destroy()
-        tipo_filtro = self.historial_ops_tipo_filtro.get()
-        tipo = None if tipo_filtro == "Todas" else tipo_filtro
-        ops = self.history_service.get_operation_history(operation_type=tipo, limit=100)
-        if not ops:
-            empty = ctk.CTkLabel(self.historial_ops_frame, text="Sin operaciones aún", font=self.FONTS["body"], text_color=COLORS["text_secondary"])
-            empty.grid(row=0, column=0, padx=20, pady=40)
+    def _historial_cargar_operaciones(self, append=False):
+        if getattr(self, '_historial_ops_loading', False):
             return
-        for i, op in enumerate(ops):
-            self._crear_operacion_item(op, i)
+        self._historial_ops_loading = True
+        try:
+            if not append:
+                for widget in self.historial_ops_frame.winfo_children():
+                    widget.destroy()
+                self._historial_ops_offset = 0
+            else:
+                # Remove "Cargar más" button if exists
+                for widget in self.historial_ops_frame.winfo_children():
+                    if isinstance(widget, ModernButton) and widget.cget("text") == "Cargar más":
+                        widget.destroy()
+                        break
+            tipo_filtro = self.historial_ops_tipo_filtro.get()
+            tipo = None if tipo_filtro == "Todas" else tipo_filtro
+            if not append:
+                loading = ctk.CTkLabel(self.historial_ops_frame, text="Cargando...", font=self.FONTS["body"], text_color=COLORS["text_secondary"])
+                loading.grid(row=0, column=0, padx=20, pady=40)
+                try:
+                    self.update_idletasks()
+                except Exception:
+                    pass
+            ops = self.history_service.get_operation_history(operation_type=tipo, limit=50, offset=self._historial_ops_offset)
+            if not ops and not append:
+                for widget in self.historial_ops_frame.winfo_children():
+                    widget.destroy()
+                empty = ctk.CTkLabel(self.historial_ops_frame, text="Sin operaciones aún", font=self.FONTS["body"], text_color=COLORS["text_secondary"])
+                empty.grid(row=0, column=0, padx=20, pady=40)
+                return
+            start_index = self._historial_ops_offset
+            for i, op in enumerate(ops):
+                self._crear_operacion_item(op, start_index + i)
+            self._historial_ops_offset += len(ops)
+            # Add "Cargar más" button if there are more results
+            if len(ops) == 50:
+                ModernButton(self.historial_ops_frame, text="Cargar más", variant="secondary", command=lambda: self._historial_cargar_operaciones(append=True), width=140).grid(row=start_index + len(ops), column=0, pady=8)
+        except Exception as e:
+            if not append:
+                for widget in self.historial_ops_frame.winfo_children():
+                    widget.destroy()
+            self._show_error(f"Error cargando operaciones: {e}")
+        finally:
+            self._historial_ops_loading = False
 
     def _crear_operacion_item(self, op: dict, index: int):
         card = ModernCard(self.historial_ops_frame)

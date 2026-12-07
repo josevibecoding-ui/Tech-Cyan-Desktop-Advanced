@@ -1,37 +1,50 @@
 # Python
 __pycache__/
 *.py[cod]
-*.egg-info/
-.venv/
-venv/
-env/
-
-# Testing
+*$py.class
+*.so
 .pytest_cache/
 .coverage
 htmlcov/
-coverage.xml
-
-# Linting / tipado
+.tox/
+.nox/
 .mypy_cache/
+.dmypy.json
+.pyre/
 .ruff_cache/
 
 # Build
-build/
 dist/
+build/
+*.egg-info/
+*.egg
 
-# Organización local (si no se versiona)
-organized_files/
+# Logs
+logs/
+*.log
 
-# Entorno y secretos
-.env
-.env.*
-!.env.example
-*.key
-*.pem
-credentials.*
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
 
-# SO
-Thumbs.db
+# OS
 .DS_Store
-.worktrees/
+Thumbs.db
+
+# Environment
+.env
+.env.local
+*.env
+
+# Temp
+tmp/
+temp/
+*.tmp
+*.bak
+
+# Testing
+test_results.xml
+.coverage.*

@@ -318,6 +318,7 @@ class MockAdapter:
         self.calls = []
         self._settings_service = settings_service
         self._delay = delay
+        self.provider_mode = "mock"
 
     @property
     def collection_root(self):
@@ -1779,7 +1780,7 @@ def test_b3_historial_04_tab_a_nuevo_chat():
 
 
 def test_b3_historial_05_tab_a_abrir_conversacion():
-    """B3-HIST-05-A: Tab Conversaciones - abrir conversación carga mensajes."""
+    """B3-HIST-05-A: Tab Conversaciones - abrir conversación cambia a vista Preguntar."""
     ctx = TestContext()
     ctx.setup()
 
@@ -1792,11 +1793,11 @@ def test_b3_historial_05_tab_a_abrir_conversacion():
         {"role": "assistant", "content": "¡Hola!", "created_at": "2024-01-01T10:00:01"},
     ])
 
-    # Abrir conversación
+    # Abrir conversación - debería cambiar a vista "preguntar" y mostrar la conversación
     ctx.app._historial_abrir_conversacion({"session_id": "test-session", "title": "Test Chat"})
 
-    # Verificar título actualizado (MockCTkLabel stores text in .text attribute)
-    assert ctx.app.historial_chat_title.text == "Test Chat"
+    # Verificar que se cambió a la vista "preguntar"
+    assert ctx.app.current_view == "preguntar"
     # Verificar que se llamó a get_conversation_messages
     ctx.app.history_service.get_conversation_messages.assert_called_with("test-session")
     ctx.teardown()
@@ -1947,8 +1948,8 @@ def test_b3_historial_12_tab_c_filtrar_por_tipo():
     ctx.app.historial_ops_tipo_filtro.set("scan")
     ctx.app._historial_cargar_operaciones()
 
-    # Verificar que se llamó con operation_type="scan"
-    ctx.app.history_service.get_operation_history.assert_called_with(operation_type="scan", limit=100)
+    # Verificar que se llamó con operation_type="scan" (paginación: limit=50, offset=0)
+    ctx.app.history_service.get_operation_history.assert_called_with(operation_type="scan", limit=50, offset=0)
     ctx.teardown()
 
 
