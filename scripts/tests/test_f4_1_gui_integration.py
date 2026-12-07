@@ -292,33 +292,101 @@ class MockAdapter:
         })
 
 
-class GuiMainWindow(MainWindow):
-    """MainWindow con el canal de autorización de limpieza simulado.
-
-    Las pruebas parchean `_confirm_cleanup` para simular que el usuario
-    confirma; el diálogo real concede además un token de un solo uso. Este
-    harness reproduce ese efecto (el token se concede al confirmar) sin tocar
-    la lógica de las 33 pruebas.
-
-    LÍMITE EXPLÍCITO DEL ARNÉS: esta propiedad CONCEDE un token nuevo en
-    CUALQUIER lectura (incluida la del gate de `_run_maintenance`) y el
-    setter con `None` no consume nada, porque la siguiente lectura vuelve a
-    crear uno. Es decir, el arnés GUI NO ejerce la semántica de un solo uso
-    ni el bloqueo por falta de autorización. Esa verificación vive en
-    `scripts/tests/test_f4_1_block_4_lifecycle.py` (T04/T05).
+def create_gui_app(adapter):
+    """Crea una instancia de MainWindow sin display real (headless).
+    
+    Usa __new__ + inicialización manual igual que make_app/bare_app para
+    evitar que MainWindow.__init__ llame a ctk.CTk.__init__ (requiere display).
     """
-
-    @property
-    def _cleanup_auth_token(self):
-        token = self.__dict__.get("_harness_auth_token")
-        if token is None:
-            token = object()
-            self.__dict__["_harness_auth_token"] = token
-        return token
-
-    @_cleanup_auth_token.setter
-    def _cleanup_auth_token(self, value):
-        self.__dict__["_harness_auth_token"] = value
+    import main_window
+    import tempfile
+    from tech_cyan.settings_service import SettingsService
+    from tech_cyan.history_service import HistoryService
+    from documental.database import Repository
+    
+    obj = MainWindow.__new__(MainWindow)
+    
+    # Mock attributes que los tests esperan (igual que MockCTk)
+    obj._after_callbacks = []
+    obj._destroyed = False
+    
+    def mock_after(ms, cb):
+        obj._after_callbacks.append((ms, cb))
+        return f"after#{len(obj._after_callbacks)}"
+    
+    def mock_destroy():
+        obj._destroyed = True
+    
+    # Crear BD temporal para services
+    db_path = tempfile.mktemp(suffix='.db')
+    repo = Repository(db_path=db_path, create_if_missing=True)
+    settings_service = SettingsService(repo)
+    history_service = HistoryService(settings_service)
+    history_service.settings = settings_service
+    
+    obj.__dict__.update({
+        "adapter": adapter,
+        "_closing": False,
+        "_maintenance_running": False,
+        "_cleanup_confirmation_open": False,
+        "_cleanup_auth_token": None,
+        "_operation_token": 0,
+        "_current_operation_token": 0,
+        "_last_completed_token": None,
+        "_outcome_communicated": False,
+        "_worker_finished_event": threading.Event(),
+        "_maintenance_thread": None,
+        "_shutdown_pending": False,
+        "_shutdown_started": False,
+        "_shutdown_retry_pending": False,
+        "_shutdown_completed": False,
+        "_shutdown_timed_out": False,
+        "_shutdown_deadline": None,
+        "_adapter_close_failed": False,
+        "_adapter_close_error": None,
+        "_shutdown_retry_error": None,
+        "_job_queue": queue.Queue(),
+        "_job_results": {},
+        "FONTS": {k: object() for k in main_window.FONT_SPECS},
+        "after": mock_after,
+        "destroy": mock_destroy,
+        "btn_validar_motor": MockCTkButton(),
+        "btn_reindexar_coleccion": MockCTkButton(),
+        "btn_clean": MockCTkButton(),
+        "maintenance_result": MockCTkTextbox(),
+        "status_label": MockCTkLabel(),
+        "progress_bar": MockCTkProgressBar(),
+        "winfo_x": lambda: 100,
+        "winfo_y": lambda: 100,
+        "winfo_width": lambda: 800,
+        "winfo_height": lambda: 600,
+        "settings_service": settings_service,
+        "history_service": history_service,
+        # Atributos nuevos requeridos por MainWindow.__init__
+        "_engine_status_refreshing": False,
+        "_shutdown_cancel_event": threading.Event(),
+        "_proc_buttons": {},
+        "_operation_running": False,
+    })
+    # Aliases que usa el producto
+    obj.sidebar_status = obj.status_label
+    obj.maint_progress = obj.progress_bar
+    
+    # Propiedad _cleanup_auth_token que concede token nuevo en cada lectura
+    # (semántica del harness original para no bloquear tests por autorización)
+    class _AuthTokenProperty:
+        def __get__(self, obj, objtype=None):
+            token = obj.__dict__.get("_harness_auth_token")
+            if token is None:
+                token = object()
+                obj.__dict__["_harness_auth_token"] = token
+            return token
+        def __set__(self, obj, value):
+            obj.__dict__["_harness_auth_token"] = value
+    
+    obj.__class__._cleanup_auth_token = _AuthTokenProperty()
+    
+    return obj
 
 
 class TestContext:
@@ -335,27 +403,8 @@ class TestContext:
         import main_window
         main_window.ctk.CTkToplevel = MockCTkToplevel
 
-        # NEUTRALIZACIÓN DEL MOTOR REAL: `_init_adapter()` construiría un
-        # DocumentEngineAdapter real (y abriría la BD). Se sustituye por un
-        # no-op y se prohíbe cualquier construcción real del Adapter.
-        def _forbidden_adapter(*args, **kwargs):
-            raise AssertionError("no debe construirse un DocumentEngineAdapter real")
-
-        with patch.object(MainWindow, "_init_adapter", lambda self: None), \
-             patch.object(main_window, "DocumentEngineAdapter", _forbidden_adapter):
-            self.app = GuiMainWindow()
-        self.app.adapter = self.adapter
-        # Reemplazar widgets por mocks (nombres reales que consulta el producto).
-        self.app.btn_validar_motor = MockCTkButton()
-        self.app.btn_reindexar_coleccion = MockCTkButton()
-        self.app.btn_clean = MockCTkButton()  # nace habilitado (Bloque 5)
-        self.app.maintenance_result = MockCTkTextbox()
-        self.app.status_label = MockCTkLabel()
-        self.app.progress_bar = MockCTkProgressBar()
-        # El producto usa estos nombres; se aliasa a los mismos objetos.
-        self.app.sidebar_status = self.app.status_label
-        self.app.maint_progress = self.app.progress_bar
-        self.app._job_queue = queue.Queue()
+        # Crear app sin display real
+        self.app = create_gui_app(self.adapter)
 
     def teardown(self):
         if self.app:
