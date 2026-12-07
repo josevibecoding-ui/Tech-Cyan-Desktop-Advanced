@@ -212,6 +212,13 @@ def make_app(close_error=None, destroy_error=None, job_queue=None):
         "status_label": FakeWidget("status_label", accesses),
         "progress_bar": FakeWidget("progress_bar", accesses),
         "maintenance_result": FakeWidget("maintenance_result", accesses),
+        # Atributos nuevos requeridos por MainWindow.__init__
+        "_engine_status_refreshing": False,
+        "_shutdown_cancel_event": threading.Event(),
+        "_proc_buttons": {},
+        "_operation_running": False,
+        "_shutdown_deadline": None,
+        "_shutdown_timed_out": False,
     })
     obj.__dict__["sidebar_status"] = obj.__dict__["status_label"]
     obj.__dict__["maint_progress"] = obj.__dict__["progress_bar"]
