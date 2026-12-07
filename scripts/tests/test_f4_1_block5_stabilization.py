@@ -133,6 +133,7 @@ def bare_app(adapter=None, job_queue=None, after=None):
         "_shutdown_deadline": None,
         "_adapter_close_failed": False,
         "_adapter_close_error": None,
+        "_shutdown_retry_error": None,
         "_job_queue": job_queue if job_queue is not None else queue.Queue(),
         "after": after or FakeAfter(),
         "destroy": lambda: None,
@@ -142,6 +143,11 @@ def bare_app(adapter=None, job_queue=None, after=None):
         "maintenance_result": FakeText(),
         "sidebar_status": FakeStatus(),
         "maint_progress": FakeText(),
+        # Atributos nuevos requeridos por MainWindow.__init__
+        "_engine_status_refreshing": False,
+        "_shutdown_cancel_event": threading.Event(),
+        "_proc_buttons": {},
+        "_operation_running": False,
     })
     return obj
 
