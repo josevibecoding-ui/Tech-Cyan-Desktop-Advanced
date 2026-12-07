@@ -109,10 +109,12 @@ def test_a9_authorization_matrix():
     try:
         from tech_cyan.settings_service import SettingsService
         ss = SettingsService(repo)
-        ss.set_ai_provider_authorized(True)
-        assert ss.is_ai_provider_authorized() is True
-        ss.revoke_ai_provider_authorization()
-        assert ss.is_ai_provider_authorized() is False, "Revocacion debe funcionar"
+        # Crear proveedor primero (requerido para autorizar)
+        ss.save_provider("api", "Test API", "https://api.example.com", "test-model")
+        ss.set_ai_provider_authorized("api", True)
+        assert ss.is_ai_provider_authorized("api") is True
+        ss.revoke_ai_provider_authorization("api")
+        assert ss.is_ai_provider_authorized("api") is False, "Revocacion debe funcionar"
     finally:
         adapter.repo.close()
         if os.path.exists(db_path):
