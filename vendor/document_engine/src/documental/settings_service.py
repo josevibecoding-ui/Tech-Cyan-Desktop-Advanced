@@ -198,6 +198,87 @@ class SettingsService:
         """
         return self.set_ai_provider_authorized(provider_id, authorized=False)
 
+    # --- Operation History (delegated to Repository) ---
+    def get_operation_history(self, operation_type: Optional[str] = None, limit: int = 50, offset: int = 0) -> List[Dict[str, Any]]:
+        """Obtener historial de operaciones con paginación."""
+        return self.repo.get_operation_history(operation_type=operation_type, limit=limit, offset=offset)
+
+    def get_operation_detail(self, operation_id: str) -> Optional[Dict[str, Any]]:
+        """Obtener detalle de una operación."""
+        return self.repo.get_operation_detail(operation_id)
+
+    def add_operation_history(self, operation_id: str, operation_type: str, display_name: str, **kwargs) -> bool:
+        """Añadir entrada al historial de operaciones."""
+        from datetime import datetime
+        started_at = datetime.now().isoformat(timespec="seconds")
+        status = kwargs.pop("status", "running")
+        return self.repo.add_operation_history(operation_id, operation_type, display_name, started_at, status)
+
+    def mark_operation_running(self, operation_id: str) -> bool:
+        """Marcar operación como en ejecución."""
+        return self.repo.set_operation_status(operation_id, "running")
+
+    def mark_operation_completed(self, operation_id: str, success: bool = True, result_summary: str = "Completado", items_processed: int = 0, ocr_pages: int = 0) -> bool:
+        """Marcar operación como completada."""
+        from datetime import datetime
+        finished_at = datetime.now().isoformat(timespec="seconds")
+        status = "completed" if success else "failed"
+        return self.repo.finish_operation_history(operation_id, finished_at, 0.0, status, result_summary, items_processed, ocr_pages, None, None, None)
+
+    def mark_operation_failed(self, operation_id: str, error_code: str, result_summary: str = "Falló", items_processed: int = 0, ocr_pages: int = 0, warnings: Optional[List[str]] = None, errors: Optional[List[str]] = None) -> bool:
+        """Marcar operación como fallida."""
+        import json
+        from datetime import datetime
+        finished_at = datetime.now().isoformat(timespec="seconds")
+        warnings_json = json.dumps(warnings) if warnings else None
+        errors_json = json.dumps(errors) if errors else None
+        return self.repo.finish_operation_history(operation_id, finished_at, 0.0, "failed", result_summary, items_processed, ocr_pages, warnings_json, errors_json, error_code)
+
+    def clear_operation_history(self) -> int:
+        """Limpiar historial de operaciones."""
+        return self.repo.clean_operation_history()
+
+    def delete_operation_history(self, operation_id: str) -> bool:
+        """Eliminar una operación del historial."""
+        return self.repo.delete_operation_history(operation_id)
+
+    # --- Conversation Sessions (delegated to Repository) ---
+    def get_conversation_sessions(self, include_archived: bool = False) -> List[Dict[str, Any]]:
+        """Obtener lista de sesiones de conversación."""
+        return self.repo.get_conversation_sessions(include_archived=include_archived)
+
+    def get_conversation_session(self, session_id: str) -> Optional[Dict[str, Any]]:
+        """Obtener una sesión de conversación por ID."""
+        return self.repo.get_conversation_session(session_id)
+
+    def update_conversation_session(self, session_id: str, **fields) -> bool:
+        """Actualizar una sesión de conversación."""
+        return self.repo.update_conversation_session(session_id, **fields)
+
+    def delete_conversation_session(self, session_id: str, hard: bool = False) -> bool:
+        """Eliminar una sesión de conversación (soft delete por defecto)."""
+        return self.repo.delete_conversation_session(session_id, hard=hard)
+
+    # --- Search History (delegated to Repository) ---
+    def get_search_history(self, limit: int = 50, offset: int = 0,
+                           search_type: Optional[str] = None,
+                           date_from: Optional[str] = None,
+                           date_to: Optional[str] = None,
+                           query_contains: Optional[str] = None) -> List[Dict[str, Any]]:
+        """Obtener historial de búsquedas con filtros."""
+        return self.repo.get_search_history(
+            limit=limit, offset=offset, search_type=search_type,
+            date_from=date_from, date_to=date_to, query_contains=query_contains
+        )
+
+    def delete_search_history(self, search_id: str) -> bool:
+        """Eliminar una búsqueda del historial."""
+        return self.repo.delete_search_history(search_id)
+
+    def clear_search_history(self) -> int:
+        """Limpiar todo el historial de búsquedas."""
+        return self.repo.clear_search_history()
+
 
 # Instancia global para compatibilidad
 _settings_service: Optional['SettingsService'] = None

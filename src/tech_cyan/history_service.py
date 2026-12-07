@@ -208,7 +208,7 @@ class HistoryService:
                             date_from: Optional[str] = None,
                             date_to: Optional[str] = None,
                             query_contains: Optional[str] = None) -> List[Dict[str, Any]]:
-        history = self.repo.get_search_history(
+        history = self.settings.get_search_history(
             limit=limit, offset=offset, search_type=search_type,
             date_from=date_from, date_to=date_to, query_contains=query_contains
         )
@@ -400,6 +400,10 @@ class HistoryService:
         """
         return self.settings.clear_operation_history()
 
+    def add_operation_history(self, operation_id: str, operation_type: str, display_name: str, **kwargs) -> bool:
+        """Añade entrada al historial de operaciones."""
+        return self.settings.add_operation_history(operation_id, operation_type, display_name, **kwargs)
+
     # --- Operation Status Markers ---
     def mark_operation_running(self, operation_id: str) -> bool:
         """Marca operación como RUNNING."""
@@ -431,9 +435,9 @@ class HistoryService:
         return self.settings.repo.get_operation_status(operation_id)
 
     def get_operation_history(
-        self, operation_type: Optional[str] = None, limit: int = 50
+        self, operation_type: Optional[str] = None, limit: int = 50, offset: int = 0
     ) -> List[Dict[str, Any]]:
-        history = self.settings.get_operation_history(operation_type=operation_type, limit=limit)
+        history = self.settings.get_operation_history(operation_type=operation_type, limit=limit, offset=offset)
         for item in history:
             item["warnings"] = json.loads(item["warnings_json"]) if item.get("warnings_json") else []
             item["errors"] = json.loads(item["errors_json"]) if item.get("errors_json") else []

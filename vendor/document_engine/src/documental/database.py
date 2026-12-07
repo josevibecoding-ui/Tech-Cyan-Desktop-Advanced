@@ -1424,7 +1424,7 @@ class Repository:
                 logger.warning(f"Error limpiando historial de operaciones: {e}")
                 return 0
 
-    def get_operation_history(self, operation_type: Optional[str] = None, limit: int = 50, conn=None) -> List[Dict[str, Any]]:
+    def get_operation_history(self, operation_type: Optional[str] = None, limit: int = 50, offset: int = 0, conn=None) -> List[Dict[str, Any]]:
         c = conn if conn is not None else self.conn
         with self._lock:
             try:
@@ -1433,14 +1433,14 @@ class Repository:
                         SELECT * FROM operation_history
                         WHERE operation_type = ?
                         ORDER BY finished_at DESC NULLS LAST, created_at DESC
-                        LIMIT ?
-                    """, (operation_type, limit))
+                        LIMIT ? OFFSET ?
+                    """, (operation_type, limit, offset))
                 else:
                     cur = c.execute("""
                         SELECT * FROM operation_history
                         ORDER BY finished_at DESC NULLS LAST, created_at DESC
-                        LIMIT ?
-                    """, (limit,))
+                        LIMIT ? OFFSET ?
+                    """, (limit, offset))
                 cols = [d[0] for d in cur.description]
                 return [dict(zip(cols, row)) for row in cur.fetchall()]
             except Exception as e:

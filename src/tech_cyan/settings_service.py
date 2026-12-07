@@ -465,8 +465,8 @@ class SettingsService:
                 error_code=error_code
             )
 
-    def get_operation_history(self, operation_type: Optional[str] = None, limit: int = 50) -> List[Dict[str, Any]]:
-        return self.repo.get_operation_history(operation_type=operation_type, limit=limit)
+    def get_operation_history(self, operation_type: Optional[str] = None, limit: int = 50, offset: int = 0) -> List[Dict[str, Any]]:
+        return self.repo.get_operation_history(operation_type=operation_type, limit=limit, offset=offset)
 
     def get_operation_detail(self, operation_id: str) -> Optional[Dict[str, Any]]:
         return self.repo.get_operation_detail(operation_id)

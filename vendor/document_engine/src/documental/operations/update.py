@@ -19,13 +19,15 @@ def _copy_pages_from(repo, origen: str, fi: dict, meta: dict, conn=None) -> int:
     """Copiar páginas de un documento origen a un documento destino (duplicado)."""
     pages = repo.get_pages_by_document(origen, conn=conn)
     ocr_total = 0
+    did = fi["document_id"]
     for p in pages:
         repo.insert_page(
-            f"{meta['document_id']}-p{p['page_number']}",
-            meta["document_id"], p["page_number"],
+            f"{did}-p{p['page_number']}",
+            did, p["page_number"],
             p["text"], p["extraction_method"], p["quality_status"],
             p["error_message"], p.get("ocr_engine"),
-            p.get("ocr_language"), p.get("ocr_version"))
+            p.get("ocr_language"), p.get("ocr_version"),
+            conn=conn)
         if p.get("ocr_engine"):
             ocr_total += 1
     return ocr_total
@@ -41,8 +43,8 @@ def _handle_duplicado(repo, origen: str, fi: dict, meta: dict, did: str, conn=No
 
 def _handle_modificado(repo, fp: Path, fi: dict, did: str, use_ocr: bool, conn=None) -> bool:
     """Procesa un documento modificado con staging transaccional."""
-    pr_new = extract_pdf(fp, use_ocr=True)
-    
+    pr_new = extract_pdf(fp, use_ocr=use_ocr)
+
     (conn if conn is not None else repo.conn).execute("SAVEPOINT staging")
     try:
         for p in pr_new:
@@ -51,8 +53,9 @@ def _handle_modificado(repo, fp: Path, fi: dict, did: str, use_ocr: bool, conn=N
                 staging_id, did, p["page_number"],
                 p["text"], p["extraction_method"], p["quality_status"],
                 p["error_message"], p.get("ocr_engine"),
-                p.get("ocr_language"), p.get("ocr_version"))
-        
+                p.get("ocr_language"), p.get("ocr_version"),
+                conn=conn)
+
         repo.delete_document_pages(did, conn=conn)
         (conn if conn is not None else repo.conn).execute("RELEASE SAVEPOINT staging")
     except Exception as e:
@@ -61,20 +64,34 @@ def _handle_modificado(repo, fp: Path, fi: dict, did: str, use_ocr: bool, conn=N
     return True
 
 
-def _handle_nuevo(repo, fi: dict, meta: dict, fp: Path, use_ocr: bool, conn=None) -> bool:
-    """Procesa un documento nuevo."""
-    pr = extract_pdf(fp, use_ocr=True)
+def _handle_nuevo(repo, fi: dict, meta: dict, fp: Path, use_ocr: bool, conn=None) -> Dict[str, Any]:
+    """Procesa un documento nuevo. Retorna info para el reporte."""
+    pr = extract_pdf(fp, use_ocr=use_ocr)
+
+    # INSERTAR el documento PRIMERO (falta en el original vendor)
+    repo.insert_document(
+        fi["document_id"],
+        fi["relative_path"],
+        fi["filename"],
+        meta["content_sha256"],
+        meta["file_size"],
+        meta["modified_at"],
+        len(pr),
+        conn=conn)
+
+    ocr_count = 0
     for p in pr:
         repo.insert_page(
             f"{fi['document_id']}-p{p['page_number']}",
             fi["document_id"], p["page_number"],
             p["text"], p["extraction_method"], p["quality_status"],
             p["error_message"], p.get("ocr_engine"),
-            p.get("ocr_language"), p.get("ocr_version"))
-    (conn if conn is not None else repo.conn).execute(
-        "UPDATE documents SET file_size=?, modified_at=?, page_count=?, status='indexed' WHERE document_id=?",
-        (meta["file_size"], meta["modified_at"], len(pr), fi["document_id"]))
-    return True
+            p.get("ocr_language"), p.get("ocr_version"),
+            conn=conn)
+        if p.get("extraction_method") == "ocr":
+            ocr_count += 1
+
+    return {"pages": len(pr), "ocr_pages": ocr_count, "action": "nuevo"}
 
 
 def update_collection(
@@ -85,14 +102,14 @@ def update_collection(
 ) -> OperationResult:
     """
     Actualizar colección: procesa nuevos/modificados con staging seguro.
-    
+
     Args:
         repo: Repositorio ya inicializado
         source: Ruta de la colección (None = usa la registrada en BD/config)
-        use_ocr: Si aplicar OCR a páginas pendientes
-        
+        use_ocr: Si aplicar OCR a páginas pendientes (respeta --no-ocr)
+
     Returns:
-        OperationResult con reporte de actualización
+        OperationResult con reporte de actualización por archivo
     """
     try:
         # Resolver fuente
@@ -104,17 +121,17 @@ def update_collection(
         sp = Path(sp)
         if not validate_collection_path(sp):
             return OperationResult.error_result(f"Fuente de colección no accesible: {sp}.", "CollectionPathError")
-        
+
         repo.set_meta("collection_root", str(sp), conn=conn)
-        
+
         files = scan_collection(sp)
         if not files:
             return OperationResult.error_result("No hay PDFs en la colección.")
-        
+
         # Clasificar por huella de contenido
         plan = []
         hash_to_doc = {}
-        
+
         for fi in files:
             fp = Path(fi["filepath"])
             try:
@@ -122,7 +139,7 @@ def update_collection(
             except Exception as e:
                 logger.error(f"Error de fingerprint {fi['filename']}: {e}")
                 continue
-            
+
             doc = repo.get_document(fi["document_id"], conn=conn)
             if doc is None:
                 origen = hash_to_doc.get(meta["content_sha256"])
@@ -149,48 +166,70 @@ def update_collection(
             else:
                 plan.append((fi, meta, "modificado", None))
             hash_to_doc[meta["content_sha256"]] = fi["document_id"]
-        
+
         scanned_ids = {f["document_id"] for f in files}
         missing = [r[0] for r in (conn if conn is not None else repo.conn).execute(
             "SELECT document_id FROM documents").fetchall() if r[0] not in scanned_ids]
         for did in missing:
             repo.update_document_status(did, "not_found", conn=conn)
-        
+
         todo = [p for p in plan if p[2] in ("nuevo", "modificado", "duplicado")]
         if not todo:
             return OperationResult.success_result(
                 f"Sin cambios: {len([p for p in plan if p[2]=='sin_cambios'])} archivos con hash idéntico, no reextraídos.",
                 {"no_encontrados": len(missing)}
             )
-        
+
+        # Procesar y construir reporte por archivo
+        report = {}
+        total_new = total_modified = total_duplicates = total_pages = total_ocr = 0
+
         for fi, meta, accion, origen in todo:
             did = fi["document_id"]
             fp = Path(fi["filepath"])
             fn = fi["filename"]
-            
+
             if accion == "duplicado":
                 _copy_pages_from(repo, origen, fi, meta, conn=conn)
                 (conn if conn is not None else repo.conn).execute(
                     "UPDATE documents SET status='duplicate' WHERE document_id=?", (fi["document_id"],))
+                report[fn] = {"action": "duplicado", "source": origen}
+                total_duplicates += 1
                 continue
-            
+
             if accion == "modificado":
-                _handle_modificado(repo, fp, fi, did, True, conn=conn)
+                _handle_modificado(repo, fp, fi, did, use_ocr, conn=conn)
+                # Contar páginas reprocesadas
+                pages_after = repo.get_pages_by_document(did, conn=conn)
+                ocr_after = sum(1 for p in pages_after if p.get("extraction_method") == "ocr")
+                report[fn] = {"action": "modificado", "pages": len(pages_after), "ocr_pages": ocr_after}
+                total_modified += 1
+                total_pages += len(pages_after)
+                total_ocr += ocr_after
                 continue
-            
-            pr = extract_pdf(fp, use_ocr=True)
-            for p in pr:
-                repo.insert_page(
-                    f"{fi['document_id']}-p{p['page_number']}",
-                    fi["document_id"], p["page_number"],
-                    p["text"], p["extraction_method"], p["quality_status"],
-                    p["error_message"], p.get("ocr_engine"),
-                    p.get("ocr_language"), p.get("ocr_version"))
-                (conn if conn is not None else repo.conn).execute(
-                    "UPDATE documents SET file_size=?, modified_at=?, page_count=?, status='indexed' WHERE document_id=?",
-                    (meta["file_size"], meta["modified_at"], len(pr), fi["document_id"]))
-        
-        return OperationResult.success_result("Actualización completada", {"report": {}})
+
+            # Nuevo
+            result = _handle_nuevo(repo, fi, meta, fp, use_ocr, conn=conn)
+            report[fn] = result
+            total_new += 1
+            total_pages += result["pages"]
+            total_ocr += result["ocr_pages"]
+
+        # Resumen global
+        summary = {
+            "nuevos": total_new,
+            "modificados": total_modified,
+            "duplicados": total_duplicates,
+            "total_paginas": total_pages,
+            "paginas_ocr": total_ocr,
+            "sin_cambios": len([p for p in plan if p[2] == "sin_cambios"]),
+            "no_encontrados": len(missing),
+        }
+
+        msg = (f"Actualización completada: {total_new} nuevos, {total_modified} modificados, "
+               f"{total_duplicates} duplicados | {total_pages} páginas ({total_ocr} OCR)")
+
+        return OperationResult.success_result(msg, {"report": report, "summary": summary})
     except Exception as e:
         logger.error(f"Error en update_collection: {e}")
         return OperationResult.error_result(f"Error actualizando colección: {e}", str(e))

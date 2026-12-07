@@ -940,8 +940,29 @@ class DocumentEngineAdapter:
 
             return OperationResult.error_result(f"Error en búsqueda: {e}", str(e))
 
-
-
+    def search_fts(self, query: str, limit: int = 20) -> OperationResult:
+        """Búsqueda simple FTS5 (sin IA)."""
+        try:
+            if not query or not query.strip():
+                return OperationResult.error_result("Término requerido.", "InvalidQuestionError")
+            results = self.repo.search_fts(query.strip(), limit=limit)
+            if not results:
+                return OperationResult.success_result("Sin resultados", {"results": [], "count": 0})
+            formatted = []
+            for r in results:
+                formatted.append({
+                    "page_number": r.get("page_number"),
+                    "document_id": r.get("document_id"),
+                    "text": r.get("text") or "",
+                    "extraction_method": r.get("extraction_method"),
+                    "quality_status": r.get("quality_status"),
+                })
+            return OperationResult.success_result(
+                "Búsqueda FTS completada",
+                {"results": formatted, "count": len(formatted)}
+            )
+        except Exception as e:
+            return OperationResult.error_result(f"Error en búsqueda FTS: {e}", str(e))
 
 
 
