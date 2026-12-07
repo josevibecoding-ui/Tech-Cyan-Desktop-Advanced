@@ -297,6 +297,12 @@ def make_app(adapter=None, job_queue=None, after_stub=None, widget_error=None):
         "_destroy_stub": destroy_stub,
         "_events": events,
         "_accesses": accesses,
+        # Atributos nuevos requeridos por MainWindow.__init__
+        "_engine_status_refreshing": False,
+        "_shutdown_cancel_event": threading.Event(),
+        "_proc_buttons": {},
+        "_shutdown_deadline": None,
+        "_shutdown_timed_out": False,
         # Nombres REALES que el producto consulta (btn_clean es el contrato único
         # del botón de limpieza). Nacen habilitados: no hay operación en curso.
         "btn_validar_motor": FakeWidget("btn_validar_motor", accesses),
@@ -317,6 +323,8 @@ def make_app(adapter=None, job_queue=None, after_stub=None, widget_error=None):
     obj.__dict__["maint_progress"] = obj.__dict__["progress_bar"]
     if widget_error is not None:
         obj.maintenance_result.error = widget_error
+    # Inicializar flags de operación unificada
+    obj.__dict__["_operation_running"] = False
     return obj
 
 
