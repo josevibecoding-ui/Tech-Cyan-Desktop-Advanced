@@ -2939,7 +2939,7 @@ class MainWindow(ctk.CTk):
                 try:
                     count = self.history_service.clear_search_history()
                     self._historial_cargar_busquedas()
-                    self._show_error(f"Se eliminaron {count} búsquedas", "success")
+                    self._show_info(f"Se eliminaron {count} búsquedas")
                 except Exception as e:
                     logger.error(f"Error limpiando búsquedas: {e}", exc_info=True)
                     self._show_error(f"Error limpiando historial: {e}")
@@ -2952,7 +2952,7 @@ class MainWindow(ctk.CTk):
                 try:
                     count = self.history_service.clear_conversation_sessions()
                     self._historial_cargar_conversaciones()
-                    self._show_error(f"Se eliminaron {count} conversaciones", "success")
+                    self._show_info(f"Se eliminaron {count} conversaciones")
                 except Exception as e:
                     logger.error(f"Error limpiando conversaciones: {e}", exc_info=True)
                     self._show_error(f"Error limpiando historial: {e}")
@@ -2976,6 +2976,7 @@ class MainWindow(ctk.CTk):
                         break
             tipo_filtro = self.historial_ops_tipo_filtro.get()
             tipo = None if tipo_filtro == "Todas" else tipo_filtro
+            loading = None
             if not append:
                 loading = ctk.CTkLabel(self.historial_ops_frame, text="Cargando...", font=self.FONTS["body"], text_color=COLORS["text_secondary"])
                 loading.grid(row=0, column=0, padx=20, pady=40)
@@ -2984,6 +2985,12 @@ class MainWindow(ctk.CTk):
                 except Exception:
                     pass
             ops = self.history_service.get_operation_history(operation_type=tipo, limit=50, offset=self._historial_ops_offset)
+            # Destroy loading label if it was created
+            if loading is not None:
+                try:
+                    loading.destroy()
+                except Exception:
+                    pass
             if not ops and not append:
                 for widget in self.historial_ops_frame.winfo_children():
                     widget.destroy()
@@ -3067,16 +3074,22 @@ class MainWindow(ctk.CTk):
 
     def _historial_confirmar_eliminar_operacion(self, op: dict):
         import tkinter.messagebox as messagebox
-        if messagebox.askyesno("Eliminar operación", f"¿Eliminar registro de '{op.get('display_name', '')}'?"):
-            try:
-                op_id = op.get("operation_id")
-                if op_id and self.history_service.delete_operation(op_id):
-                    self._show_error("Operación eliminada", "success")
-                    self._historial_cargar_operaciones()
-                else:
-                    self._show_error("Error eliminando la operación")
-            except Exception as e:
-                self._show_error(f"Error eliminando operación: {e}")
+        if not messagebox.askyesno("Eliminar operación", f"¿Eliminar registro de '{op.get('display_name', '')}'?"):
+            return
+        op_id = op.get("operation_id")
+        try:
+            deleted = bool(op_id and self.history_service.delete_operation(op_id))
+        except Exception as e:
+            logger.error(f"Error eliminando operación {op_id}: {e}", exc_info=True)
+            self._show_error(f"Error eliminando operación: {e}")
+            self._historial_cargar_operaciones()
+            return
+        self._historial_cargar_operaciones()   # la lista siempre se refresca
+        if deleted:
+            self._show_info("Operación eliminada")
+        else:
+            logger.warning(f"delete_operation devolvió False para operation_id={op_id}; la fila ya no existía")
+            self._show_info("La operación ya no existía; se actualizó la lista")
 
     def _historial_exportar_operaciones(self):
         ops = self.history_service.get_operation_history(limit=1000)
@@ -3106,7 +3119,7 @@ class MainWindow(ctk.CTk):
                         op.get("status", ""), op.get("items_processed", 0), op.get("ocr_pages", 0),
                         "; ".join(warnings), "; ".join(errors), op.get("error_code", "")
                     ])
-            self._show_error(f"Exportado a {path}", "success")
+            self._show_info(f"Exportado a {path}")
         except Exception as e:
             self._show_error(f"Error exportando: {e}")
 
@@ -3116,9 +3129,10 @@ class MainWindow(ctk.CTk):
         if messagebox.askyesno("Eliminar operaciones", "¿Eliminar TODO el historial de operaciones? Esta acción no se puede deshacer."):
             try:
                 deleted = self.history_service.clear_operation_history()
-                self._show_error(f"Se eliminaron {deleted} registros de operaciones", "success")
                 self._historial_cargar_operaciones()
+                self._show_info(f"Se eliminaron {deleted} registros de operaciones")
             except Exception as e:
+                logger.error(f"Error eliminando operaciones: {e}", exc_info=True)
                 self._show_error(f"Error eliminando operaciones: {e}")
 
 
