@@ -314,6 +314,10 @@ class SettingsService:
     def clear_search_history(self) -> int:
         return self.repo.clear_search_history()
 
+    def clear_conversation_sessions(self) -> int:
+        """Limpiar todo el historial de sesiones de conversación con cascada."""
+        return self.repo.clear_conversation_sessions()
+
     def get_index_state(self) -> Optional[str]:
         """Obtiene el estado/versión actual del índice."""
         return self.repo.get_index_state()

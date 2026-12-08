@@ -386,6 +386,10 @@ class SettingsService:
         """Limpiar todo el historial de búsquedas."""
         return self.repo.clear_search_history()
 
+    def clear_conversation_sessions(self) -> int:
+        """Limpiar todo el historial de sesiones de conversación con cascada."""
+        return self.repo.clear_conversation_sessions()
+
 
 # Instancia global para compatibilidad
 _settings_service: Optional['SettingsService'] = None

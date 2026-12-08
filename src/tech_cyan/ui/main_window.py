@@ -1342,23 +1342,6 @@ class MainWindow(ctk.CTk):
         self._on_view_document(document_id)
 
     def _clear_ask(self):
-        # Registrar la consulta en historial de búsquedas antes de limpiar
-        question = self.ask_entry.get("1.0", "end").strip()
-        if question and self.history_service:
-            historial_logger.info(f"Registrando consulta en historial al limpiar: '{question[:80]}'")
-            try:
-                self.history_service.add_search_history(
-                    query=question,
-                    results_count=0,
-                    provider_mode=self.provider_var.get(),
-                    search_type="ask",
-                    index_state=None
-                )
-                historial_logger.debug(f"Consulta registrada exitosamente en historial")
-            except Exception as e:
-                historial_logger.warning(f"Error registrando consulta en historial: {e}")
-                pass  # No romper UX por errores de historial
-        
         self.ask_entry.delete("1.0", "end")
         self.ask_result.configure(state="normal")
         self.ask_result.delete("1.0", "end")
@@ -2960,6 +2943,7 @@ class MainWindow(ctk.CTk):
                 except Exception as e:
                     logger.error(f"Error limpiando búsquedas: {e}", exc_info=True)
                     self._show_error(f"Error limpiando historial: {e}")
+                    raise  # Re-raise para que operation_log marque la operación como fallida
 
     def _historial_limpiar_conversaciones(self):
         with operation_log(logger, "historial_limpiar_conversaciones"):
@@ -2972,6 +2956,7 @@ class MainWindow(ctk.CTk):
                 except Exception as e:
                     logger.error(f"Error limpiando conversaciones: {e}", exc_info=True)
                     self._show_error(f"Error limpiando historial: {e}")
+                    raise  # Re-raise para que operation_log marque la operación como fallida
 
     # --- Operaciones ---
     def _historial_cargar_operaciones(self, append=False):

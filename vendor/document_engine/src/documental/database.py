@@ -1423,6 +1423,30 @@ class Repository:
                 logger.warning(f"Error limpiando historial búsquedas: {e}")
                 return 0
 
+    def clear_conversation_sessions(self, conn=None) -> int:
+        """Elimina todas las sesiones de conversación con claves foráneas activadas (CASCADE)."""
+        c = conn if conn is not None else self.conn
+        with self._lock:
+            try:
+                # Activar claves foráneas para esta conexión
+                c.execute("PRAGMA foreign_keys = ON")
+                # Contar sesiones antes de borrar
+                cur = c.execute("SELECT COUNT(*) FROM conversation_sessions")
+                count = cur.fetchone()[0]
+                # Borrar sesiones (CASCADE elimina chats, mensajes, citas)
+                c.execute("DELETE FROM conversation_sessions")
+                # Por si quedaron filas huérfanas (session_id SET NULL en mensajes):
+                c.execute("DELETE FROM conversation_chats")
+                c.execute("DELETE FROM conversation_messages")
+                c.execute("DELETE FROM evidence_citations")
+                if conn is None:
+                    self.conn.commit()
+                logger.info(f"Limpieza completa: {count} sesiones eliminadas con cascada")
+                return count
+            except Exception as e:
+                logger.warning(f"Error limpiando sesiones de conversación: {e}")
+                return 0
+
     def get_index_state(self, conn=None) -> Optional[str]:
         """Obtiene el estado/versión actual del índice."""
         c = conn if conn is not None else self.conn

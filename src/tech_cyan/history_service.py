@@ -225,6 +225,10 @@ class HistoryService:
     def clear_search_history(self) -> int:
         return self.settings.clear_search_history()
 
+    def clear_conversation_sessions(self) -> int:
+        """Limpiar todo el historial de sesiones de conversación con cascada."""
+        return self.settings.clear_conversation_sessions()
+
     # --- Search filtering methods ---
     def search_in_history(self, query_text: str, limit: int = 50) -> List[Dict[str, Any]]:
         """Búsqueda de texto completo en el historial de queries."""
