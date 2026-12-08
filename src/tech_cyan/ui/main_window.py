@@ -10,9 +10,6 @@ import time
 import os
 import sys
 from datetime import datetime
-VENDOR_PATH = Path(__file__).parent.parent.parent.parent / "vendor" / "document_engine" / "src"
-if str(VENDOR_PATH) not in sys.path:
-    sys.path.insert(0, str(VENDOR_PATH))
 
 from documental.document_engine_adapter import DocumentEngineAdapter
 from documental.models import OperationResult
@@ -564,11 +561,19 @@ class MainWindow(ctk.CTk):
         result_card.grid(row=2, column=0, sticky="nsew")
         result_card.grid_columnconfigure(0, weight=1)
         result_card.grid_rowconfigure(1, weight=1)
+        result_card.grid_rowconfigure(3, weight=1)
 
+        # Área de respuesta (texto + avisos)
         ctk.CTkLabel(result_card, text="Respuesta", font=self.FONTS["card_title"], text_color=COLORS["text_primary"]).grid(row=0, column=0, padx=20, pady=(16, 8), sticky="w")
         self.ask_result = ctk.CTkTextbox(result_card, font=self.FONTS["body"], fg_color=COLORS["bg_secondary"], text_color=COLORS["text_primary"], border_width=0, wrap="word")
         self.ask_result.grid(row=1, column=0, padx=20, pady=(0, 16), sticky="nsew")
         self.ask_result.configure(state="disabled")
+
+        # Área de evidencias (tarjetas clickeables con hover)
+        ctk.CTkLabel(result_card, text="Evidencia", font=self.FONTS["card_title"], text_color=COLORS["text_primary"]).grid(row=2, column=0, padx=20, pady=(8, 8), sticky="w")
+        self.ask_evidence_frame = ctk.CTkScrollableFrame(result_card, fg_color=COLORS["bg_secondary"], border_width=1, border_color=COLORS["border"], corner_radius=8)
+        self.ask_evidence_frame.grid(row=3, column=0, padx=20, pady=(0, 16), sticky="nsew")
+        self.ask_evidence_frame.grid_columnconfigure(0, weight=1)
 
     def _create_vista_procesamiento(self):
         frame = ctk.CTkScrollableFrame(self.content_frame, fg_color="transparent")
@@ -1176,6 +1181,10 @@ class MainWindow(ctk.CTk):
         self.btn_ask_submit.set_loading(False)
         self.ask_result.configure(state="normal")
         self.ask_result.delete("1.0", "end")
+        
+        # Limpiar frame de evidencias anterior
+        for widget in self.ask_evidence_frame.winfo_children():
+            widget.destroy()
 
         if not result.success:
             # Check if it's an authorization error
@@ -1203,18 +1212,18 @@ class MainWindow(ctk.CTk):
             provider = data.get("provider", "mock")
             warnings = data.get("warnings", [])
 
+            # Respuesta y avisos en el textbox
             output = [f"Modo: {provider}", "", answer]
-            if evidence:
-                output.append(""); output.append("Evidencia:")
-                for e in evidence:
-                    eid = e.get("id", "?")
-                    text = e.get("text", "")[:300]
-                    output.append(f"  [{eid}] {text}")
             if citations.get("invalid"):
                 output.append(""); output.append(f"⚠ Citas inválidas: {', '.join(citations['invalid'])}")
             if warnings:
                 output.append(""); output.append("Avisos: " + "; ".join(warnings))
             self.ask_result.insert("1.0", "\n".join(output))
+            
+            # Evidencias como tarjetas clickeables en el frame scrollable
+            if evidence:
+                for e in evidence:
+                    self._create_evidence_card(self.ask_evidence_frame, e)
         
         # Log result
         data = result.data or {}
@@ -1242,17 +1251,98 @@ class MainWindow(ctk.CTk):
         
         self.ask_result.configure(state="disabled")
 
+    def _create_evidence_card(self, parent, evidence: dict):
+        """Crea una tarjeta clickeable para una evidencia con efecto hover."""
+        eid = evidence.get("id", "?")
+        text = evidence.get("text", "")
+        refs = evidence.get("refs", [])
+        
+        # Tomar la primera referencia para la cita principal
+        primary_ref = refs[0] if refs else {}
+        filename = primary_ref.get("filename", "Desconocido")
+        rel_path = primary_ref.get("relative_path", "")
+        page_num = primary_ref.get("page_number", "?")
+        document_id = primary_ref.get("document_id", "")
+        
+        # Construir texto de cita
+        citation_parts = [filename]
+        if rel_path and rel_path != filename:
+            citation_parts.append(rel_path)
+        citation_parts.append(f"pág. {page_num}")
+        citation_text = " | ".join(citation_parts)
+        
+        card = ModernCard(parent)
+        card.grid_columnconfigure(0, weight=1)
+        card.grid_columnconfigure(1, weight=0)
+        
+        # Posicionar la tarjeta en el parent (necesario para que se muestre)
+        row = len(parent.winfo_children())
+        card.grid(row=row, column=0, sticky="ew", padx=8, pady=4)
+        
+        # Hacer toda la tarjeta clickeable
+        card.bind("<Button-1>", lambda e, doc_id=document_id: self._on_open_evidence_document(doc_id))
+        card.bind("<Enter>", lambda e: card.configure(cursor="hand2"))
+        card.bind("<Leave>", lambda e: card.configure(cursor=""))
+        
+        # ID de evidencia
+        ctk.CTkLabel(
+            card,
+            text=f"[{eid}]",
+            font=self.FONTS["label"],
+            text_color=COLORS["cyan_primary"]
+        ).grid(row=0, column=0, padx=(16, 8), pady=(12, 4), sticky="w")
+        
+        # Cita (archivo | ruta | página)
+        ctk.CTkLabel(
+            card,
+            text=citation_text,
+            font=self.FONTS["body_small"],
+            text_color=COLORS["text_secondary"],
+            anchor="w"
+        ).grid(row=0, column=1, padx=(8, 16), pady=(12, 4), sticky="e")
+        
+        # Fragmento de texto
+        ctk.CTkLabel(
+            card,
+            text=f"«{text[:300]}{'...' if len(text) > 300 else ''}»",
+            font=self.FONTS["body"],
+            text_color=COLORS["text_primary"],
+            anchor="w",
+            wraplength=600,
+            justify="left"
+        ).grid(row=1, column=0, columnspan=2, padx=16, pady=(0, 12), sticky="ew")
+        
+        # Hacer que las etiquetas internas también sean clickeables
+        for child in card.winfo_children():
+            child.bind("<Button-1>", lambda e, doc_id=document_id: self._on_open_evidence_document(doc_id))
+            child.bind("<Enter>", lambda e: card.configure(cursor="hand2"))
+            child.bind("<Leave>", lambda e: card.configure(cursor=""))
+
+    def _on_open_evidence_document(self, document_id: str):
+        """Abre el documento PDF correspondiente a una evidencia."""
+        if not document_id:
+            logger.warning("document_id vacío, no se puede abrir documento")
+            return
+        self._on_view_document(document_id)
+
     def _clear_ask(self):
         self.ask_entry.delete("1.0", "end")
         self.ask_result.configure(state="normal")
         self.ask_result.delete("1.0", "end")
         self.ask_result.configure(state="disabled")
+        # Limpiar frame de evidencias
+        for widget in self.ask_evidence_frame.winfo_children():
+            widget.destroy()
 
     def _display_ask_error(self, error_msg: str):
         """Muestra error de pregunta con botón para configurar API si es error de autorización."""
         self.btn_ask_submit.set_loading(False)
         self.ask_result.configure(state="normal")
         self.ask_result.delete("1.0", "end")
+        
+        # Limpiar frame de evidencias
+        for widget in self.ask_evidence_frame.winfo_children():
+            widget.destroy()
         
         if "autorizado" in error_msg.lower() or "autorizado" in error_msg.lower():
             self.ask_result.insert("1.0", "⚠ Proveedor API no autorizado.\n\n")
@@ -1783,9 +1873,8 @@ class MainWindow(ctk.CTk):
         with operation_log(logger, "config_seleccion_coleccion"):
             # Usar tkinter filedialog con el root existente (evita conflictos con CustomTkinter)
             from tkinter import filedialog
-            # Obtener el root tkinter de la ventana principal
-            tk_root = self.winfo_toplevel()
-            path = filedialog.askdirectory(title="Seleccionar carpeta de colección", parent=tk_root)
+            # Usar self (ventana principal CTk) como parent - funciona en modo frozen y normal
+            path = filedialog.askdirectory(title="Seleccionar carpeta de colección", parent=self)
             if path and self.settings_service:
                 # Guardar vía SettingsService (A3, A4)
                 self.settings_service.set_collection_root(Path(path))
