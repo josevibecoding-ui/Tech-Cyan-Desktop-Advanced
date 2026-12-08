@@ -379,15 +379,12 @@ class SettingsService:
         return message_id
 
     # --- Operation History ---
-    def add_operation_history(self, operation_type: str, display_name: str, triggered_by: str = "user", *, operation_id: Optional[str] = None) -> str:
-        """Iniciar registro de operación, retorna operation_id. status='running'."""
-        import uuid
-        if operation_id is None:
-            operation_id = uuid.uuid4().hex
+    def add_operation_history(self, operation_id: str, operation_type: str, display_name: str, **kwargs) -> bool:
+        """Añadir entrada al historial de operaciones."""
         from datetime import datetime
-        started_at = datetime.now().isoformat()
-        self.repo.add_operation_history(operation_id, operation_type, display_name, started_at, "running")
-        return operation_id
+        started_at = datetime.now().isoformat(timespec="seconds")
+        status = kwargs.pop("status", "running")
+        return self.repo.add_operation_history(operation_id, operation_type, display_name, started_at, status)
 
     def finish_operation_history(self, operation_id: str, success: bool,
                                   result_summary: str = "", items_processed: int = 0,
@@ -426,30 +423,19 @@ class SettingsService:
         """Marcar operación como RUNNING."""
         return self.repo.set_operation_status(operation_id, "running")
 
-    def mark_operation_completed(self, operation_id: str, result_summary: str = "", items_processed: int = 0, ocr_pages: int = 0) -> bool:
+    def mark_operation_completed(self, operation_id: str, success: bool = True, result_summary: str = "Completado", items_processed: int = 0, ocr_pages: int = 0) -> bool:
         """Marcar operación como COMPLETED."""
         from datetime import datetime
-        finished_at = datetime.now().isoformat()
-        return self.repo.set_operation_status(operation_id, "completed") and \
-            self.repo.finish_operation_history(
-                operation_id=operation_id,
-                finished_at=finished_at,
-                duration_seconds=None,
-                status="completed",
-                result_summary=result_summary,
-                items_processed=items_processed,
-                ocr_pages=ocr_pages,
-                warnings_json=None,
-                errors_json=None,
-                error_code=None
-            )
+        finished_at = datetime.now().isoformat(timespec="seconds")
+        status = "completed" if success else "failed"
+        return self.repo.finish_operation_history(operation_id, finished_at, 0.0, status, result_summary, items_processed, ocr_pages, None, None, None)
 
-    def mark_operation_failed(self, operation_id: str, error_code: str, errors: Optional[List[str]] = None) -> bool:
+    def mark_operation_failed(self, operation_id: str, error_code: str, result_summary: str = "Falló", items_processed: int = 0, ocr_pages: int = 0, warnings: Optional[List[str]] = None, errors: Optional[List[str]] = None) -> bool:
         """Marcar operación como FAILED."""
         import json
         from datetime import datetime
         finished_at = datetime.now().isoformat()
-        warnings_json = json.dumps([], ensure_ascii=False)
+        warnings_json = json.dumps(warnings or [], ensure_ascii=False)
         errors_json = json.dumps(errors or [], ensure_ascii=False)
         return self.repo.set_operation_status(operation_id, "failed") and \
             self.repo.finish_operation_history(
@@ -457,9 +443,9 @@ class SettingsService:
                 finished_at=finished_at,
                 duration_seconds=None,
                 status="failed",
-                result_summary="Falló",
-                items_processed=0,
-                ocr_pages=0,
+                result_summary=result_summary,
+                items_processed=items_processed,
+                ocr_pages=ocr_pages,
                 warnings_json=warnings_json,
                 errors_json=errors_json,
                 error_code=error_code
