@@ -188,7 +188,7 @@ def cmd_search(args) -> OperationResult:
                 "Sin resultados",
                 {"results": [], "message": "No se encontraron coincidencias."}
             )
-        # Formatear resultados estructurados
+        # Formatear resultados estructurados (incluye filename y relative_path)
         results = []
         for rt in r:
             results.append({
@@ -197,6 +197,8 @@ def cmd_search(args) -> OperationResult:
                 "text": rt.get("text") or "",
                 "extraction_method": rt.get("extraction_method"),
                 "quality_status": rt.get("quality_status"),
+                "filename": rt.get("filename", ""),
+                "relative_path": rt.get("relative_path", ""),
             })
         return OperationResult.success_result(
             "Búsqueda completada",

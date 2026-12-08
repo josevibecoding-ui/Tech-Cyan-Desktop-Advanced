@@ -62,6 +62,8 @@ from typing import Optional, List, Dict, Any, Callable, cast
 
 import logging
 import threading
+from dataclasses import dataclass
+from datetime import datetime
 
 logger = logging.getLogger(__name__)
 
@@ -150,6 +152,17 @@ from .models import (
 
 
 
+
+@dataclass
+class FtsSearchResultDoc:
+    """Resultado unificado de búsqueda FTS5 por documento."""
+    document_id: str
+    nombre: str
+    relative_path: str
+    total_pages: int
+    matching_pages: int
+    paginas: list
+    snippet: str = ""
 
 
 class DocumentEngineAdapter:
@@ -941,27 +954,75 @@ class DocumentEngineAdapter:
             return OperationResult.error_result(f"Error en búsqueda: {e}", str(e))
 
     def search_fts(self, query: str, limit: int = 20) -> OperationResult:
-        """Búsqueda simple FTS5 (sin IA)."""
+        """Búsqueda simple FTS5 (sin IA). Retorna documentos agrupados con metadata."""
         try:
             if not query or not query.strip():
                 return OperationResult.error_result("Término requerido.", "InvalidQuestionError")
-            results = self.repo.search_fts(query.strip(), limit=limit)
+            
+            q = query.strip()
+            logger.info(f"[SEARCH] Iniciando búsqueda FTS5: query='{q}', limit={limit}")
+            results = self.repo.search_fts(q, limit=limit)
+            logger.info(f"[SEARCH] Documentos de repo.search_fts: {len(results)}")
+            for i, r in enumerate(results[:3]):
+                logger.debug(f"[SEARCH] Doc {i}: doc_id={r.get('document_id')}, filename={r.get('filename')}, matching_pages={r.get('matching_pages')}, total_pages={r.get('total_pages')}")
+            if len(results) > 3:
+                logger.debug(f"[SEARCH] ... y {len(results) - 3} documentos más")
+            
             if not results:
-                return OperationResult.success_result("Sin resultados", {"results": [], "count": 0})
-            formatted = []
+                logger.info(f"[SEARCH] Sin resultados para query='{q}'")
+                return OperationResult.success_result("Sin resultados", {"documents": [], "count": 0})
+            
+            # Los resultados ya vienen agrupados por documento desde la BD
+            documents = []
             for r in results:
-                formatted.append({
-                    "page_number": r.get("page_number"),
-                    "document_id": r.get("document_id"),
-                    "text": r.get("text") or "",
-                    "extraction_method": r.get("extraction_method"),
-                    "quality_status": r.get("quality_status"),
-                })
+                doc_id = r.get("document_id")
+                if not doc_id:
+                    continue
+                filename = r.get("filename") or ""
+                relative_path = r.get("relative_path") or ""
+                total_pages = r.get("total_pages", 0)
+                matching_pages = r.get("matching_pages", 0)
+                snippet = r.get("snippet", "")
+                pages = r.get("pages", [])
+                
+                if not filename:
+                    logger.warning(f"[SEARCH] Documento {doc_id} sin filename (relative_path={relative_path})")
+                
+                fts_doc = FtsSearchResultDoc(
+                    document_id=doc_id,
+                    nombre=filename,
+                    relative_path=relative_path,
+                    total_pages=total_pages,
+                    matching_pages=matching_pages,
+                    paginas=pages,
+                    snippet=snippet[:200] if snippet else "",
+                )
+                documents.append(fts_doc)
+            
+            logger.info(f"[SEARCH] Documentos finales: {len(documents)}")
+            for d in documents:
+                logger.info(f"[SEARCH] Doc final: doc_id={d.document_id}, nombre='{d.nombre}', total_pages={d.total_pages}, matching_pages={d.matching_pages}, snippet={d.snippet[:50]}...")
+            
+            # Convertir a dicts para OperationResult
+            docs_dict = [
+                {
+                    "document_id": d.document_id,
+                    "filename": d.nombre,
+                    "relative_path": d.relative_path,
+                    "total_pages": d.total_pages,
+                    "matching_pages": d.matching_pages,
+                    "pages": d.paginas,
+                    "snippet": d.snippet,
+                }
+                for d in documents
+            ]
+            
             return OperationResult.success_result(
                 "Búsqueda FTS completada",
-                {"results": formatted, "count": len(formatted)}
+                {"documents": docs_dict, "count": len(documents)}
             )
         except Exception as e:
+            logger.error(f"[SEARCH] Error en búsqueda FTS: {e}")
             return OperationResult.error_result(f"Error en búsqueda FTS: {e}", str(e))
 
 

@@ -517,8 +517,8 @@ class Repository:
                 self.conn.execute("""
                     CREATE VIRTUAL TABLE IF NOT EXISTS pages_fts USING fts5(
                         text,
-                        document_id,
-                        page_number,
+                        document_id UNINDEXED,
+                        page_number UNINDEXED,
                         tokenize='unicode61 remove_diacritics 2'
                     )
                 """)
@@ -678,45 +678,112 @@ class Repository:
             return row[0] if row else None
     def search_fts(self, query, limit=50, conn=None):
         c = conn if conn is not None else self.conn
-        """Búsqueda full-text usando FTS5."""
+        """Búsqueda full-text usando FTS5. Retorna documentos agrupados con metadata.
+
+        Agrupa por documento (COUNT páginas coincidentes, GROUP_CONCAT páginas, snippet).
+        Ordena por relevancia (bm25/rank).
+        """
         with self._lock:
             try:
-                # FTS5 MATCH: soporta comillas, operadores AND/OR, prefijos con *
-                if ' ' in query and not query.startswith('"'):
-                    fts_query = f'"{query}"'
-                else:
-                    fts_query = query
+                # FTS5 MATCH: construir consulta escapando términos
+                fts_query = self._build_fts_query(query)
                 
                 sql = """
-                    SELECT document_id, page_number, text
-                    FROM pages_fts
-                    WHERE pages_fts MATCH ?
-                    LIMIT ?
+                    WITH matched_pages AS (
+                        SELECT f.document_id, f.page_number, f.text,
+                               d.filename, d.relative_path, d.page_count as total_pages,
+                               rank
+                        FROM pages_fts f
+                        JOIN documents d ON d.document_id = f.document_id
+                        WHERE pages_fts MATCH ?
+                    ),
+                    grouped AS (
+                        SELECT 
+                            document_id,
+                            filename,
+                            relative_path,
+                            total_pages,
+                            COUNT(*) as matching_pages,
+                            GROUP_CONCAT(page_number) as pages_list,
+                            MAX(CASE WHEN text IS NOT NULL AND text != '' THEN text END) as snippet_text
+                        FROM matched_pages
+                        GROUP BY document_id, filename, relative_path, total_pages
+                        ORDER BY MIN(rank)
+                        LIMIT ?
+                    )
+                    SELECT document_id, filename, relative_path, total_pages,
+                           matching_pages, pages_list, snippet_text
+                    FROM grouped
                 """
                 cur = c.execute(sql, (fts_query, limit))
                 cols = [d[0] for d in cur.description]
                 results = []
                 for row in cur.fetchall():
                     d = dict(zip(cols, row))
-                    # Obtener metadatos adicionales de pages
-                    meta = c.execute(
-                        "SELECT extraction_method, quality_status FROM pages WHERE document_id=? AND page_number=?",
-                        (d['document_id'], d['page_number'])
-                    ).fetchone()
-                    if meta:
-                        d['extraction_method'] = meta[0]
-                        d['quality_status'] = meta[1]
+                    # Parsear lista de páginas
+                    pages_list = []
+                    if d.get('pages_list'):
+                        for pg in d['pages_list'].split(','):
+                            pages_list.append({'page_number': int(pg)})
+                    d['pages'] = pages_list
+                    d['matching_pages'] = d.pop('matching_pages')
+                    d['total_pages'] = d.pop('total_pages')
+                    # Snippet: primer texto no vacío (máx 200 chars)
+                    snippet = d.pop('snippet_text', '')
+                    d['snippet'] = snippet[:200] if snippet else ''
                     results.append(d)
                 return results
             except Exception as e:
                 logger.warning(f"Error FTS5, usando LIKE: {e}")
                 pattern = f"%{query}%"
                 cur = c.execute(
-                    "SELECT document_id, page_number, text, extraction_method, quality_status FROM pages WHERE text LIKE ? LIMIT ?",
-                    (pattern, limit)
+                    """SELECT DISTINCT p.document_id, p.page_number, p.text, p.extraction_method, p.quality_status,
+                              d.filename, d.relative_path, d.page_count
+                       FROM pages p JOIN documents d ON d.document_id = p.document_id
+                       WHERE p.text LIKE ? LIMIT ?""",
+                    (f"%{query}%", limit)
                 )
                 cols = [d[0] for d in cur.description]
                 return [dict(zip(cols, row)) for row in cur.fetchall()]
+
+    def _build_fts_query(self, query: str) -> str:
+        """Construye consulta FTS5 escapando términos correctamente.
+        
+        - Prefijos (term*) -> sin comillas para búsqueda por prefijo
+        - Frases entre comillas -> preservar como frase exacta
+        - Términos regulares -> entre comillas para coincidencia exacta
+        - Escapa comillas internas duplicándolas
+        """
+        import re
+        
+        # Primero, extraer frases entre comillas
+        quoted_phrases = re.findall(r'"([^"]*)"', query)
+        remaining_query = re.sub(r'"[^"]*"', ' ', query)
+        
+        # Extraer términos del resto
+        terms = re.findall(r'[\wáéíóúüñÁÉÍÓÚÜÑ\*]+', remaining_query, re.UNICODE)
+        
+        parts = []
+        
+        # Agregar frases entre comillas (escapar comillas internas)
+        for phrase in quoted_phrases:
+            escaped = phrase.replace('"', '""')
+            parts.append(f'"{escaped}"')
+        
+        # Agregar términos
+        for term in terms:
+            if term.endswith('*'):
+                # Prefijo: no envolver en comillas
+                parts.append(term)
+            else:
+                # Término regular: envolver en comillas para coincidencia exacta
+                escaped = term.replace('"', '""')
+                parts.append(f'"{escaped}"')
+        
+        if not parts:
+            return '""'
+        
+        return ' '.join(parts)
     def log_processing_run(self, run_type, files_processed, pages_extracted, pages_ocr=0, pages_failed=0, error_summary=None, conn=None):
         c = conn if conn is not None else self.conn
         with self._lock:
@@ -888,11 +955,22 @@ class Repository:
 
     def rebuild_fts_index(self, conn=None):
         c = conn if conn is not None else self.conn
-        """Reconstruir índice FTS5 desde datos existentes en pages."""
+        """Reconstruir índice FTS5 desde datos existentes en pages.
+        
+        Recrea la tabla virtual con el nuevo schema (UNINDEXED para document_id, page_number).
+        """
         with self._lock:
             try:
-                # Limpiar índice actual
-                c.execute("DELETE FROM pages_fts")
+                # Recrear tabla virtual con nuevo schema (UNINDEXED)
+                c.execute("DROP TABLE IF EXISTS pages_fts")
+                c.execute("""
+                    CREATE VIRTUAL TABLE pages_fts USING fts5(
+                        text,
+                        document_id UNINDEXED,
+                        page_number UNINDEXED,
+                        tokenize='unicode61 remove_diacritics 2'
+                    )
+                """)
                 # Insertar todas las páginas con texto útil
                 c.execute("""
                     INSERT INTO pages_fts(text, document_id, page_number)
@@ -902,7 +980,9 @@ class Repository:
                 """)
                 self.conn.commit()
                 count = c.execute("SELECT COUNT(*) FROM pages_fts").fetchone()[0]
-                logger.info(f"Índice FTS5 reconstruido: {count} documentos")
+                # Contar documentos únicos indexados
+                doc_count = c.execute("SELECT COUNT(DISTINCT document_id) FROM pages_fts").fetchone()[0]
+                logger.info(f"Índice FTS5 reconstruido: {doc_count} documentos, {count} páginas")
                 return count
             except Exception as e:
                 logger.error(f"Error reconstruyendo FTS5: {e}")

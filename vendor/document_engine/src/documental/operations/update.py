@@ -226,8 +226,12 @@ def update_collection(
             "no_encontrados": len(missing),
         }
 
+        # Reconstruir índice FTS5 automáticamente tras actualizar
+        fts_count = repo.rebuild_fts_index(conn=conn)
+        summary["fts_index_rows"] = fts_count
+
         msg = (f"Actualización completada: {total_new} nuevos, {total_modified} modificados, "
-               f"{total_duplicates} duplicados | {total_pages} páginas ({total_ocr} OCR)")
+               f"{total_duplicates} duplicados | {total_pages} páginas ({total_ocr} OCR) | FTS5: {fts_count} filas")
 
         return OperationResult.success_result(msg, {"report": report, "summary": summary})
     except Exception as e:

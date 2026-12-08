@@ -380,6 +380,20 @@ class MockAdapter:
             ]
         })
 
+    def search_fts(self, q, limit=20):
+        self.call_count += 1
+        self.last_operation = "search_fts"
+        self.calls.append("search_fts")
+        configured = self._next_result()
+        if configured is not None:
+            return configured
+        return OperationResult.success_result("OK", {
+            "documents": [
+                {"document_id": "doc1", "filename": "doc1.pdf", "relative_path": "", "page_count": 1, "snippet": "resultado de búsqueda", "pages": []},
+            ],
+            "count": 1
+        })
+
     def ask_document_question(self, q, provider=None):
         self.call_count += 1
         self.last_operation = "ask_document_question"
@@ -1338,7 +1352,7 @@ def test_b3_comm_04_todo_via_adapter():
         ("_on_validate_engine", "validate_engine"),
         ("_on_reindex_collection", "reindex_collection"),
         ("_on_cleanup_requested", "clean_derived_data"),
-        ("_on_search", "search_documents"),
+        ("_on_search", "search_fts"),
         ("_on_ask", "ask_document_question"),
     ]
 

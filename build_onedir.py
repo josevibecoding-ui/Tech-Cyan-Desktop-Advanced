@@ -164,6 +164,22 @@ def build_onedir():
             f"--add-binary={tesseract_exe};.",
             f"--add-data={tessdata_dir};tessdata",
         ])
+    
+    # Añadir tessdata local del proyecto (spa.traineddata, eng.traineddata)
+    local_tessdata = Path("tessdata")
+    if local_tessdata.exists():
+        cmd.extend([
+            f"--add-data={local_tessdata};tessdata",
+        ])
+        print(f"✅ tessdata local: {local_tessdata}")
+
+    # Añadir archivo VERSION para la versión del build
+    version_file = Path("VERSION")
+    if version_file.exists():
+        cmd.extend([
+            f"--add-data={version_file};.",
+        ])
+        print(f"✅ VERSION: {version_file}")
 
     print("\n🚀 Ejecutando PyInstaller...")
     print(f"Comando: {' '.join(cmd)}")

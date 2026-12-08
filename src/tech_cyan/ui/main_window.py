@@ -8,9 +8,8 @@ import queue
 import logging
 import time
 import os
-
-# Añadir vendor al path para importar el adapter
 import sys
+from datetime import datetime
 VENDOR_PATH = Path(__file__).parent.parent.parent.parent / "vendor" / "document_engine" / "src"
 if str(VENDOR_PATH) not in sys.path:
     sys.path.insert(0, str(VENDOR_PATH))
@@ -319,6 +318,28 @@ class MainWindow(ctk.CTk):
             self.credential_service = CredentialService(settings_service=self.settings_service)
             # Pasar CredentialService al adapter para autorización API (A8)
             self.adapter._credential_service = self.credential_service
+            
+            # Log de versión y fecha de compilación
+            try:
+                import tech_cyan
+                version = getattr(tech_cyan, '__version__', 'desconocida')
+            except Exception:
+                version = 'desconocida'
+            
+            # Leer fecha de build desde archivo VERSION (generado en build)
+            build_date = 'desconocida'
+            try:
+                version_file = Path(__file__).parent.parent.parent / 'VERSION'
+                if version_file.exists():
+                    build_date = version_file.read_text().strip()
+                else:
+                    build_date = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+            except Exception:
+                build_date = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+            
+            logger.info(f"=== Tech Cyan Desktop Advanced iniciado ===")
+            logger.info(f"Versión: {version} | Build: {build_date}")
+            logger.info(f"Python: {sys.version.split()[0]} | CustomTkinter: {ctk.__version__}")
         except Exception as e:
             self._show_error(f"Error inicializando adapter: {e}")
 
@@ -598,6 +619,124 @@ class MainWindow(ctk.CTk):
         # Guardar referencia al botón para poder deshabilitarlo durante operaciones
         self._proc_buttons[title] = btn
         return card
+
+    def _create_doc_card(self, parent, doc: dict, index: int):
+        """Crea una tarjeta de documento para resultados de búsqueda."""
+        try:
+            # Validar datos mínimos
+            doc_id = doc.get("document_id", "")
+            if not doc_id:
+                logger.warning("Documento sin ID, omitiendo card")
+                return None
+            
+            filename = doc.get("filename")
+            if not filename:
+                logger.warning(f"Documento {doc_id} sin filename")
+                filename = "Sin nombre"
+            rel_path = doc.get("relative_path") or ""
+            # Usar matching_pages (páginas coincidentes) en lugar de page_count
+            page_count = doc.get("matching_pages", doc.get("page_count", 0))
+            snippet = doc.get("snippet", "")
+            
+            card = ModernCard(parent)
+            card.grid(row=index, column=0, sticky="ew", padx=8, pady=6)
+            card.grid_columnconfigure(1, weight=1)
+
+            # Icono de documento
+            ctk.CTkLabel(card, text="📄", font=ctk.CTkFont(size=28)).grid(
+                row=0, column=0, rowspan=3, padx=(16, 12), pady=12
+            )
+
+            # Nombre del archivo
+            ctk.CTkLabel(
+                card,
+                text=filename,
+                font=self.FONTS["card_title"],
+                text_color=COLORS["text_primary"],
+                anchor="w"
+            ).grid(row=0, column=1, padx=(0, 16), pady=(12, 0), sticky="ew")
+
+            # Directorio (relative_path)
+            if rel_path:
+                ctk.CTkLabel(
+                    card,
+                    text=f"📁 {rel_path}",
+                    font=self.FONTS["body_small"],
+                    text_color=COLORS["text_secondary"],
+                    anchor="w"
+                ).grid(row=1, column=1, padx=(0, 16), sticky="ew")
+
+            # Info: páginas coincidentes y snippet
+            info_parts = [f"{page_count} página{'s' if page_count != 1 else ''} coincidente{'s' if page_count != 1 else ''}"]
+            if snippet:
+                info_parts.append(f"«{snippet}...»")
+            
+            ctk.CTkLabel(
+                card,
+                text=" · ".join(info_parts),
+                font=self.FONTS["body_small"],
+                text_color=COLORS["text_muted"],
+                anchor="w",
+                wraplength=400
+            ).grid(row=2, column=1, padx=(0, 16), pady=(0, 12), sticky="ew")
+
+            # Botón para ver documento
+            btn = ModernButton(
+                card,
+                text="Ver documento",
+                variant="secondary",
+                width=130,
+                command=lambda d=doc_id: self._on_view_document(d)
+            )
+            btn.grid(row=0, column=2, rowspan=3, padx=(0, 16), pady=12, sticky="ns")
+
+            return card
+        except Exception as e:
+            logger.error(f"Error creando doc_card para {doc.get('document_id', 'unknown')}: {e}")
+            return None
+
+    def _on_view_document(self, document_id: str):
+        """Acción al hacer clic en 'Ver documento' - abre el PDF con el visor del sistema."""
+        if not self.adapter:
+            logger.warning("Adapter no disponible para abrir documento")
+            return
+        
+        try:
+            # Obtener info del documento (incluye relative_path y filename)
+            result = self.adapter.get_document(document_id)
+            if not result.success or not result.data:
+                logger.error(f"Documento no encontrado: {document_id}")
+                return
+            
+            data = result.data
+            filename = data.get("filename", "")
+            relative_path = data.get("relative_path", "")
+            
+            if not filename:
+                logger.error(f"Documento sin filename: {document_id}")
+                return
+            
+            # Reconstruir ruta completa del PDF original
+            collection_root = self.adapter.collection_root
+            if not collection_root:
+                logger.error("collection_root no configurado")
+                return
+            
+            from pathlib import Path
+            # relative_path ya incluye el filename (ej: "subfolder/file.pdf")
+            pdf_path = Path(collection_root) / relative_path
+            
+            if not pdf_path.exists():
+                logger.error(f"PDF no encontrado en: {pdf_path}")
+                return
+            
+            # Abrir con visor predeterminado del sistema (Windows)
+            import os
+            os.startfile(str(pdf_path))
+            logger.info(f"Abriendo documento: {pdf_path}")
+            
+        except Exception as e:
+            logger.error(f"Error abriendo documento {document_id}: {e}")
 
     def _create_vista_mantenimiento(self):
         frame = ctk.CTkScrollableFrame(self.content_frame, fg_color="transparent")
@@ -965,7 +1104,11 @@ class MainWindow(ctk.CTk):
             self.search_empty.grid(row=0, column=0, sticky="nsew", padx=40, pady=60)
         else:
             for i, doc in enumerate(docs):
-                self._create_doc_card(self.search_results_frame, doc, i)
+                try:
+                    self._create_doc_card(self.search_results_frame, doc, i)
+                except Exception as e:
+                    logger.error(f"Error creando card para doc {i}: {e}")
+                    continue
         
         logger.info(f"RESULTADO busqueda: success={result.success} resultados={results_count} query_len={len(query)}")
 
@@ -1638,19 +1781,17 @@ class MainWindow(ctk.CTk):
 
     def _on_select_collection(self):
         with operation_log(logger, "config_seleccion_coleccion"):
-            # Usar tkinter filedialog
-            import tkinter as tk
+            # Usar tkinter filedialog con el root existente (evita conflictos con CustomTkinter)
             from tkinter import filedialog
-            root = tk.Tk()
-            root.withdraw()
-            root.attributes('-topmost', True)
-            path = filedialog.askdirectory(title="Seleccionar carpeta de colección")
-            root.destroy()
+            # Obtener el root tkinter de la ventana principal
+            tk_root = self.winfo_toplevel()
+            path = filedialog.askdirectory(title="Seleccionar carpeta de colección", parent=tk_root)
             if path and self.settings_service:
                 # Guardar vía SettingsService (A3, A4)
                 self.settings_service.set_collection_root(Path(path))
                 self._refresh_engine_status()
-                self._show_error(f"Colección configurada: {path}")
+                logger.info(f"Colección configurada: {path}")
+                self._show_info(f"Colección configurada: {path}")
 
     def _on_configure_ai(self):
         """Diálogo funcional para configurar proveedor de IA (A7) con autorización explícita (A9)."""
@@ -2012,6 +2153,18 @@ class MainWindow(ctk.CTk):
         try:
             import sys
             sys.stderr.write(f"ERROR: {message}\n")
+        except Exception:
+            pass
+
+    def _show_info(self, message: str):
+        """Muestra mensaje informativo en la barra de estado (nivel INFO)."""
+        try:
+            self.sidebar_status.set_status(message, "success")
+        except Exception:
+            pass
+        try:
+            op_id = get_operation_id() or "-"
+            logger.info(f"INFO_UI: operation_id={op_id} mensaje={message}")
         except Exception:
             pass
 

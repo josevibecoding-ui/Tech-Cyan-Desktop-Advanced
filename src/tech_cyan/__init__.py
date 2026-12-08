@@ -1,27 +1,14 @@
-"""Tech Cyan Desktop Advanced - Aplicación principal."""
+"""Tech Cyan Desktop Advanced - Motor documental con búsqueda FTS5."""
+from pathlib import Path
 
-from .models import (
-    ConversationSessionDTO,
-    ConversationMessageDTO,
-    SearchHistoryDTO,
-    OperationHistoryDTO,
-    EvidenceCitationDTO,
-    new_id,
-    now_iso,
-    to_json,
-    from_json,
-)
-from .history_service import HistoryService
+try:
+    # Leer versión desde archivo VERSION en la raíz del proyecto
+    version_file = Path(__file__).parent.parent.parent / 'VERSION'
+    if version_file.exists():
+        __version__ = version_file.read_text().strip()
+    else:
+        __version__ = '1.0.0'
+except Exception:
+    __version__ = '1.0.0'
 
-__all__ = [
-    "ConversationSessionDTO",
-    "ConversationMessageDTO",
-    "SearchHistoryDTO",
-    "OperationHistoryDTO",
-    "EvidenceCitationDTO",
-    "HistoryService",
-    "new_id",
-    "now_iso",
-    "to_json",
-    "from_json",
-]
+__all__ = ['__version__']

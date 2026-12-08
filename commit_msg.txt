@@ -1,0 +1,13 @@
+feat(search): agrupar resultados por documento en búsqueda FTS5
+
+- database.py: search_fts con CTE+JOIN+GROUP BY (document_id, matching_pages, total_pages, snippet)
+- database.py: _build_fts_query maneja prefijos (*), frases ("..."), diacríticos, chars especiales
+- database.py: pages_fts schema con document_id UNINDEXED, page_number UNINDEXED
+- database.py: rebuild_fts_index recrea tabla con nuevo schema
+- document_engine_adapter.py: search_fts retorna FtsSearchResultDoc(total_pages, matching_pages)
+- document_engine_adapter.py: FtsSearchResultDoc dataclass con total_pages, matching_pages
+- main_window.py: _create_doc_card usa matching_pages, log warning si falta filename
+- main_window.py: _show_info para mensajes INFO ("Colección configurada" como INFO no ERROR_UI)
+- __init__.py: __version__ desde archivo VERSION
+- build_onedir.py: incluye VERSION y tessdata local en PyInstaller
+- tests: test_search_fts_grouping.py (5 tests agrupamiento FTS5)
