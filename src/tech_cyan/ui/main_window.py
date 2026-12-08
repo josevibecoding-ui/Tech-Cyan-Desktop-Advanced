@@ -855,7 +855,7 @@ class MainWindow(ctk.CTk):
 
         self.historial_tab_buttons = {}
         self.historial_tab_frames = {}
-        for i, (key, label) in enumerate([("conversaciones", "💬 Conversaciones"), ("busquedas", "🔍 Búsquedas"), ("operaciones", "⚙️ Operaciones")]):
+        for i, (key, label) in enumerate([("conversaciones", "💬 Consultas"), ("busquedas", "🔍 Búsquedas"), ("operaciones", "⚙️ Operaciones")]):
             btn = ModernButton(tab_bar, text=label, variant="secondary", command=lambda k=key: self._switch_historial_tab(k))
             btn.grid(row=0, column=i, sticky="ew", padx=2)
             self.historial_tab_buttons[key] = btn
@@ -888,7 +888,7 @@ class MainWindow(ctk.CTk):
         toolbar = ctk.CTkFrame(frame, fg_color="transparent")
         toolbar.grid(row=0, column=0, sticky="ew", pady=(0, 12))
         toolbar.grid_columnconfigure(1, weight=1)
-        ctk.CTkLabel(toolbar, text="Historial de Conversaciones", font=self.FONTS["view_title"], text_color=COLORS["text_primary"]).pack(side="left")
+        ctk.CTkLabel(toolbar, text="Historial de Consultas", font=self.FONTS["view_title"], text_color=COLORS["text_primary"]).pack(side="left")
         actions = ctk.CTkFrame(toolbar, fg_color="transparent")
         actions.pack(side="right")
         ModernButton(actions, text="🗑️ Limpiar historial", variant="destructive", command=self._historial_limpiar_conversaciones, width=160).pack(side="left", padx=4)
@@ -898,7 +898,7 @@ class MainWindow(ctk.CTk):
         filter_bar.grid(row=1, column=0, sticky="ew", pady=(0, 8))
         filter_bar.grid_columnconfigure(1, weight=1)
         ctk.CTkLabel(filter_bar, text="Buscar:", font=self.FONTS["body_small"], text_color=COLORS["text_secondary"]).pack(side="left", padx=(0, 4))
-        self.historial_conv_search_entry = ctk.CTkEntry(filter_bar, placeholder_text="Filtrar por texto de la pregunta...", width=200, font=self.FONTS["body_small"], fg_color=COLORS["bg_card"], border_color=COLORS["border"], text_color=COLORS["text_primary"])
+        self.historial_conv_search_entry = ctk.CTkEntry(filter_bar, placeholder_text="Filtrar por término de búsqueda...", width=200, font=self.FONTS["body_small"], fg_color=COLORS["bg_card"], border_color=COLORS["border"], text_color=COLORS["text_primary"])
         self.historial_conv_search_entry.pack(side="left", padx=4)
         self.historial_conv_search_entry.bind("<Return>", lambda e: self._historial_cargar_conversaciones())
         # Provider filter
@@ -908,7 +908,7 @@ class MainWindow(ctk.CTk):
         self.historial_conv_provider_filtro.pack(side="left", padx=4)
         ModernButton(filter_bar, text="Aplicar", variant="primary", command=self._historial_cargar_conversaciones, width=80).pack(side="left", padx=4)
 
-        # Lista de conversaciones
+        # Lista de consultas
         self.historial_conv_list_frame = ctk.CTkScrollableFrame(frame, fg_color=COLORS["bg_secondary"], border_width=1, border_color=COLORS["border"], corner_radius=10)
         self.historial_conv_list_frame.grid(row=1, column=0, sticky="nsew")
         self.historial_conv_list_frame.grid_columnconfigure(0, weight=1)
@@ -1326,6 +1326,20 @@ class MainWindow(ctk.CTk):
         self._on_view_document(document_id)
 
     def _clear_ask(self):
+        # Registrar la consulta en historial de búsquedas antes de limpiar
+        question = self.ask_entry.get("1.0", "end").strip()
+        if question and self.history_service:
+            try:
+                self.history_service.add_search_history(
+                    query=question,
+                    results_count=0,
+                    provider_mode=self.provider_var.get(),
+                    search_type="ask",
+                    index_state=None
+                )
+            except Exception:
+                pass  # No romper UX por errores de historial
+        
         self.ask_entry.delete("1.0", "end")
         self.ask_result.configure(state="normal")
         self.ask_result.delete("1.0", "end")
@@ -2168,6 +2182,10 @@ class MainWindow(ctk.CTk):
                         self._display_ask_result(data)
                     elif msg_type == "ask_error":
                         self._display_ask_error(data)
+                    elif msg_type == "ask_historical_result":
+                        self._display_ask_historical_result(data)
+                    elif msg_type == "ask_historical_error":
+                        self._display_ask_historical_error(data)
                     elif msg_type == "maintenance_result":
                         self._display_maintenance_result(data)
                     elif msg_type == "engine_status":
@@ -2380,27 +2398,28 @@ class MainWindow(ctk.CTk):
     # HISTORIAL — Event Handlers
     # ============================================================
 
-    # --- Conversaciones ---
+    # --- Consultas (Historial de búsquedas/consultas) ---
     def _historial_cargar_conversaciones(self):
         for widget in self.historial_conv_list_frame.winfo_children():
             widget.destroy()
         try:
-            sessions = self.history_service.get_conversation_sessions(include_archived=False)
+            # Cargar historial de búsquedas/consultas en lugar de sesiones de conversación
+            searches = self.history_service.get_search_history(limit=100)
             # Client-side filtering
-            query = self.historial_conv_search_entry.get().strip().lower() if hasattr(self, 'historial_conv_search_entry') else ""
+            query_filter = self.historial_conv_search_entry.get().strip().lower() if hasattr(self, 'historial_conv_search_entry') else ""
             provider_filtro = self.historial_conv_provider_filtro.get() if hasattr(self, 'historial_conv_provider_filtro') else "Todos"
-            if query:
-                sessions = [s for s in sessions if query in s.get("title", "").lower()]
+            if query_filter:
+                searches = [s for s in searches if query_filter in s.get("query", "").lower()]
             if provider_filtro != "Todos":
-                sessions = [s for s in sessions if s.get("provider_mode") == provider_filtro]
-            if not sessions:
-                empty = ctk.CTkLabel(self.historial_conv_list_frame, text="Sin conversaciones aún", font=self.FONTS["body"], text_color=COLORS["text_secondary"])
+                searches = [s for s in searches if s.get("provider_mode") == provider_filtro]
+            if not searches:
+                empty = ctk.CTkLabel(self.historial_conv_list_frame, text="Sin consultas", font=self.FONTS["body"], text_color=COLORS["text_secondary"])
                 empty.grid(row=0, column=0, padx=20, pady=40)
                 return
-            for i, session in enumerate(sessions):
-                self._crear_conversacion_item(session, i)
+            for i, search in enumerate(searches):
+                self._crear_consulta_item(search, i)
         except Exception as e:
-            empty = ctk.CTkLabel(self.historial_conv_list_frame, text=f"Error cargando conversaciones: {e}", font=self.FONTS["body"], text_color=COLORS["error"])
+            empty = ctk.CTkLabel(self.historial_conv_list_frame, text=f"Error cargando consultas: {e}", font=self.FONTS["body"], text_color=COLORS["error"])
             empty.grid(row=0, column=0, padx=20, pady=40)
 
     def _crear_conversacion_item(self, session: dict, index: int):
@@ -2418,6 +2437,42 @@ class MainWindow(ctk.CTk):
         btn_frame.grid(row=0, column=1, rowspan=2, padx=8, sticky="e")
         ModernButton(btn_frame, text="Abrir", variant="ghost", width=70, command=lambda s=session: self._historial_abrir_conversacion(s)).pack(side="left", padx=2)
         ModernButton(btn_frame, text="🗑️", variant="ghost", width=30, command=lambda s=session: self._historial_confirmar_eliminar(s)).pack(side="left", padx=2)
+
+    def _crear_consulta_item(self, search: dict, index: int):
+        """Crea una tarjeta para una consulta/búsqueda histórica con hover y click para abrir en Preguntar."""
+        card = ModernCard(self.historial_conv_list_frame)
+        card.grid(row=index, column=0, sticky="ew", padx=8, pady=4)
+        card.grid_columnconfigure(1, weight=1)
+        query = search.get("query", "")
+        count = search.get("results_count", 0)
+        created = search.get("created_at", "")[:16].replace("T", " ")
+        provider = search.get("provider_mode", "mock")
+        search_id = search.get("search_id", "")
+        
+        # Hacer la tarjeta clickeable para abrir en Preguntar
+        card.bind("<Button-1>", lambda e, sid=search_id: self._historial_abrir_consulta_historica(sid))
+        card.bind("<Enter>", lambda e: card.configure(cursor="hand2"))
+        card.bind("<Leave>", lambda e: card.configure(cursor=""))
+        
+        # Query (clickeable)
+        lbl_query = ctk.CTkLabel(card, text=f"{query}", font=self.FONTS["body"], text_color=COLORS["text_primary"], anchor="w", wraplength=400)
+        lbl_query.grid(row=0, column=0, padx=12, pady=(10, 2), sticky="w")
+        lbl_query.bind("<Button-1>", lambda e, sid=search_id: self._historial_abrir_consulta_historica(sid))
+        lbl_query.bind("<Enter>", lambda e: card.configure(cursor="hand2"))
+        lbl_query.bind("<Leave>", lambda e: card.configure(cursor=""))
+        
+        meta = f"{created} · {count} resultados · {provider}"
+        lbl_meta = ctk.CTkLabel(card, text=meta, font=self.FONTS["body_small"], text_color=COLORS["text_secondary"], anchor="w")
+        lbl_meta.grid(row=1, column=0, padx=12, pady=(0, 10), sticky="w")
+        lbl_meta.bind("<Button-1>", lambda e, sid=search_id: self._historial_abrir_consulta_historica(sid))
+        lbl_meta.bind("<Enter>", lambda e: card.configure(cursor="hand2"))
+        lbl_meta.bind("<Leave>", lambda e: card.configure(cursor=""))
+        
+        btn_frame = ctk.CTkFrame(card, fg_color="transparent")
+        btn_frame.grid(row=0, column=1, rowspan=2, padx=8, sticky="e")
+        ModernButton(btn_frame, text="Repetir", variant="ghost", width=70, command=lambda s=search: self._historial_repetir_busqueda(s)).pack(side="left", padx=2)
+        ModernButton(btn_frame, text="Abrir en Preguntar", variant="ghost", width=100, command=lambda s=search: self._historial_abrir_consulta_historica(s.get("search_id", ""))).pack(side="left", padx=2)
+        ModernButton(btn_frame, text="🗑️", variant="ghost", width=30, command=lambda s=search: self._historial_confirmar_eliminar_busqueda(s)).pack(side="left", padx=2)
 
     def _historial_abrir_conversacion(self, session: dict):
         """Abre la conversación en la vista Preguntar mostrando la pregunta y respuesta guardadas."""
@@ -2612,13 +2667,31 @@ class MainWindow(ctk.CTk):
         count = search.get("results_count", 0)
         created = search.get("created_at", "")[:16].replace("T", " ")
         clicked = search.get("clicked_doc_id")
-        ctk.CTkLabel(card, text=f"{query}", font=self.FONTS["body"], text_color=COLORS["text_primary"], anchor="w", wraplength=400).grid(row=0, column=0, padx=12, pady=(10, 2), sticky="w")
+        search_id = search.get("search_id", "")
+        
+        # Hacer la tarjeta clickeable para abrir en Preguntar
+        card.bind("<Button-1>", lambda e, sid=search_id: self._historial_abrir_consulta_historica(sid))
+        card.bind("<Enter>", lambda e: card.configure(cursor="hand2"))
+        card.bind("<Leave>", lambda e: card.configure(cursor=""))
+        
+        # Etiqueta de búsqueda (clickeable)
+        lbl_query = ctk.CTkLabel(card, text=f"{query}", font=self.FONTS["body"], text_color=COLORS["text_primary"], anchor="w", wraplength=400)
+        lbl_query.grid(row=0, column=0, padx=12, pady=(10, 2), sticky="w")
+        lbl_query.bind("<Button-1>", lambda e, sid=search_id: self._historial_abrir_consulta_historica(sid))
+        lbl_query.bind("<Enter>", lambda e: card.configure(cursor="hand2"))
+        lbl_query.bind("<Leave>", lambda e: card.configure(cursor=""))
+        
         meta = f"{created} · {count} resultados" + (f" · Abierto: {clicked}" if clicked else "")
-        ctk.CTkLabel(card, text=meta, font=self.FONTS["body_small"], text_color=COLORS["text_secondary"], anchor="w").grid(row=1, column=0, padx=12, pady=(0, 10), sticky="w")
+        lbl_meta = ctk.CTkLabel(card, text=meta, font=self.FONTS["body_small"], text_color=COLORS["text_secondary"], anchor="w")
+        lbl_meta.grid(row=1, column=0, padx=12, pady=(0, 10), sticky="w")
+        lbl_meta.bind("<Button-1>", lambda e, sid=search_id: self._historial_abrir_consulta_historica(sid))
+        lbl_meta.bind("<Enter>", lambda e: card.configure(cursor="hand2"))
+        lbl_meta.bind("<Leave>", lambda e: card.configure(cursor=""))
+        
         btn_frame = ctk.CTkFrame(card, fg_color="transparent")
         btn_frame.grid(row=0, column=1, rowspan=2, padx=8, sticky="e")
         ModernButton(btn_frame, text="Repetir", variant="ghost", width=70, command=lambda s=search: self._historial_repetir_busqueda(s)).pack(side="left", padx=2)
-        ModernButton(btn_frame, text="Abrir", variant="ghost", width=70, command=lambda s=search: self._historial_abrir_resultado(s)).pack(side="left", padx=2)
+        ModernButton(btn_frame, text="Abrir en Preguntar", variant="ghost", width=100, command=lambda s=search: self._historial_abrir_consulta_historica(s.get("search_id", ""))).pack(side="left", padx=2)
         ModernButton(btn_frame, text="🗑️", variant="ghost", width=30, command=lambda s=search: self._historial_confirmar_eliminar_busqueda(s)).pack(side="left", padx=2)
 
     def _historial_repetir_busqueda(self, search: dict):
@@ -2634,6 +2707,175 @@ class MainWindow(ctk.CTk):
             self.search_entry.delete(0, "end")
             self.search_entry.insert(0, query)
             self._on_search()
+
+    def _historial_abrir_consulta_historica(self, search_id: str):
+        """Abre una búsqueda histórica en la vista Preguntar con su respuesta y evidencia."""
+        if not search_id:
+            return
+        
+        with operation_log(logger, "historial_abrir_consulta", search_id=search_id):
+            # Obtener detalle de la búsqueda
+            search_detail = self.history_service.get_search_detail(search_id)
+            if not search_detail:
+                self._show_error("No se encontró la búsqueda histórica")
+                return
+            
+            query = search_detail.get("query", "")
+            if not query:
+                return
+            
+            # Cambiar a vista Preguntar
+            self._switch_view("preguntar")
+            
+            # Poner la query en el campo de entrada
+            self.ask_entry.delete("1.0", "end")
+            self.ask_entry.insert("1.0", query)
+            
+            # Ejecutar la consulta para obtener respuesta y evidencia fresca
+            self._on_ask_historical(query, search_detail)
+
+    def _on_ask_historical(self, question: str, search_detail: dict):
+        """Ejecuta una pregunta histórica y muestra resultados con tarjetas de evidencia."""
+        provider = search_detail.get("provider_mode", "mock")
+        
+        # Crear sesión de conversación para historial
+        if self.history_service:
+            try:
+                self._current_conversation_session_id = self.history_service.create_conversation_session(
+                    title=question[:80] + ("..." if len(question) > 80 else ""),
+                    provider_mode=provider
+                )
+                self.history_service.add_conversation_message(
+                    session_id=self._current_conversation_session_id,
+                    role="user",
+                    content=question,
+                    provider_mode=provider
+                )
+            except Exception as e:
+                logging.getLogger(__name__).warning(f"Failed to save user question to history: {e}")
+                self._current_conversation_session_id = None
+        
+        def do_ask():
+            try:
+                # Usar adapter para re-ejecutar la búsqueda con evidencia
+                # Obtener doc_ids del historial para filtrar
+                doc_ids = search_detail.get("doc_ids", [])
+                result = self.adapter.ask_document_question(question, provider=provider)
+                self._job_queue.put(("ask_historical_result", (result, search_detail)))
+            except Exception as e:
+                self._job_queue.put(("ask_historical_error", str(e)))
+        
+        threading.Thread(target=do_ask, daemon=True).start()
+        self.btn_ask_submit.set_loading(True)
+        self.ask_result.configure(state="normal")
+        self.ask_result.delete("1.0", "end")
+        self.ask_result.insert("1.0", "Recuperando consulta histórica...")
+        self.ask_result.configure(state="disabled")
+        # Limpiar frame de evidencias
+        for widget in self.ask_evidence_frame.winfo_children():
+            widget.destroy()
+
+    def _display_ask_historical_result(self, data: tuple):
+        """Muestra el resultado de una consulta histórica con tarjetas de evidencia."""
+        result, search_detail = data
+        self.btn_ask_submit.set_loading(False)
+        self.ask_result.configure(state="normal")
+        self.ask_result.delete("1.0", "end")
+        
+        # Limpiar frame de evidencias anterior
+        for widget in self.ask_evidence_frame.winfo_children():
+            widget.destroy()
+
+        if not result.success:
+            if "autorizado" in result.message.lower():
+                self.ask_result.insert("1.0", "⚠ Proveedor API no autorizado.\n\n")
+                self.ask_result.insert("end", result.message)
+                self.ask_result.insert("end", "\n\n")
+                btn_frame = ctk.CTkFrame(self.ask_result, fg_color="transparent")
+                self.ask_result.window_create("end", window=btn_frame)
+                ModernButton(
+                    btn_frame,
+                    text="⚙ Configurar API",
+                    variant="primary",
+                    command=self._on_configure_ai,
+                    width=160
+                ).pack(side="left", padx=8)
+            else:
+                self.ask_result.insert("1.0", f"Error: {result.message}")
+        else:
+            data = result.data or {}
+            answer = data.get("answer", "Sin respuesta")
+            evidence = data.get("evidence", [])
+            citations = data.get("citations", {})
+            provider = data.get("provider", "mock")
+            warnings = data.get("warnings", [])
+
+            # Header con info de búsqueda histórica
+            created_at = search_detail.get("created_at", "")[:16].replace("T", " ")
+            header = f"Consulta histórica · {created_at} · {provider}"
+            
+            output = [header, "", answer]
+            if citations.get("invalid"):
+                output.append(""); output.append(f"⚠ Citas inválidas: {', '.join(citations['invalid'])}")
+            if warnings:
+                output.append(""); output.append("Avisos: " + "; ".join(warnings))
+            self.ask_result.insert("1.0", "\n".join(output))
+            
+            # Evidencias como tarjetas clickeables
+            if evidence:
+                for e in evidence:
+                    self._create_evidence_card(self.ask_evidence_frame, e)
+        
+        # Log result
+        data = result.data or {}
+        evidence = data.get("evidence", [])
+        citations = data.get("citations", {})
+        provider = data.get("provider", "mock")
+        warnings = data.get("warnings", [])
+        logger.info(f"RESULTADO histórico: success={result.success} evidencia={len(evidence)} citaciones={len(citations) if isinstance(citations, dict) else 'N/A'} avisos={len(warnings)} provider={provider}")
+
+        # Save to history
+        if self.history_service and self._current_conversation_session_id:
+            try:
+                self.history_service.add_conversation_message(
+                    session_id=self._current_conversation_session_id,
+                    role="assistant",
+                    content=answer if result.success else f"Error: {result.message}",
+                    evidence=evidence if result.success else None,
+                    citations=citations if result.success else None,
+                    provider_mode=provider if result.success else None,
+                    warnings=warnings if result.success else None,
+                    tokens_used=None
+                )
+            except Exception as e:
+                logging.getLogger(__name__).warning(f"Failed to save assistant response to history: {e}")
+        
+        self.ask_result.configure(state="disabled")
+
+    def _display_ask_historical_error(self, error_msg: str):
+        """Muestra error de pregunta histórica."""
+        self.btn_ask_submit.set_loading(False)
+        self.ask_result.configure(state="normal")
+        self.ask_result.delete("1.0", "end")
+        for widget in self.ask_evidence_frame.winfo_children():
+            widget.destroy()
+        
+        if "autorizado" in error_msg.lower():
+            self.ask_result.insert("1.0", "⚠ Proveedor API no autorizado.\n\n")
+            self.ask_result.insert("end", error_msg)
+            self.ask_result.insert("end", "\n\n")
+            btn_frame = ctk.CTkFrame(self.ask_result, fg_color="transparent")
+            self.ask_result.window_create("end", window=btn_frame)
+            ModernButton(
+                btn_frame,
+                text="⚙ Configurar API",
+                variant="primary",
+                command=self._on_configure_ai,
+                width=160
+            ).pack(side="left", padx=8)
+        else:
+            self.ask_result.insert("1.0", f"Error: {error_msg}")
+        self.ask_result.configure(state="disabled")
 
     def _historial_confirmar_eliminar_busqueda(self, search: dict):
         with operation_log(logger, "historial_eliminar_busqueda", search_id=search.get("search_id", "")):
