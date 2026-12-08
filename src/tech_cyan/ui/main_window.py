@@ -2248,6 +2248,7 @@ class MainWindow(ctk.CTk):
                     elif msg_type == "job_progress":
                         self.maint_progress.set(data.get("progress", 0))
                 except Exception as e:
+                    logger.error(f"Error procesando mensaje de cola: {e}", exc_info=True)
                     self._show_error(f"Error procesando mensaje: {e}")
 
             # Fallback por evento
@@ -2952,17 +2953,25 @@ class MainWindow(ctk.CTk):
         with operation_log(logger, "historial_limpiar_busquedas"):
             import tkinter.messagebox as messagebox
             if messagebox.askyesno("Limpiar historial", "¿Eliminar todo el historial de búsquedas? Esta acción no se puede deshacer."):
-                count = self.history_service.clear_search_history()
-                self._historial_cargar_busquedas()
-                self._show_error(f"Se eliminaron {count} búsquedas", "success")
+                try:
+                    count = self.history_service.clear_search_history()
+                    self._historial_cargar_busquedas()
+                    self._show_error(f"Se eliminaron {count} búsquedas", "success")
+                except Exception as e:
+                    logger.error(f"Error limpiando búsquedas: {e}", exc_info=True)
+                    self._show_error(f"Error limpiando historial: {e}")
 
     def _historial_limpiar_conversaciones(self):
         with operation_log(logger, "historial_limpiar_conversaciones"):
             import tkinter.messagebox as messagebox
             if messagebox.askyesno("Limpiar historial", "¿Eliminar todo el historial de conversaciones? Esta acción no se puede deshacer."):
-                count = self.history_service.clear_conversation_sessions()
-                self._historial_cargar_conversaciones()
-                self._show_error(f"Se eliminaron {count} conversaciones", "success")
+                try:
+                    count = self.history_service.clear_conversation_sessions()
+                    self._historial_cargar_conversaciones()
+                    self._show_error(f"Se eliminaron {count} conversaciones", "success")
+                except Exception as e:
+                    logger.error(f"Error limpiando conversaciones: {e}", exc_info=True)
+                    self._show_error(f"Error limpiando historial: {e}")
 
     # --- Operaciones ---
     def _historial_cargar_operaciones(self, append=False):

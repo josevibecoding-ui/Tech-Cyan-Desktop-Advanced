@@ -304,8 +304,10 @@ class TestSettingsService:
     def test_operation_history_methods(self, temp_db):
         settings, repo = temp_db
 
-        oid = settings.add_operation_history("scan", "Escanear", "user")
-        assert oid is not None
+        import uuid
+        oid = uuid.uuid4().hex
+        result = settings.add_operation_history(oid, "scan", "Escanear", triggered_by="user")
+        assert result is True
 
         settings.finish_operation_history(
             operation_id=oid, success=True,
@@ -321,7 +323,8 @@ class TestSettingsService:
         assert op["items_processed"] == 10
 
         # Test filtro por tipo
-        settings.add_operation_history("update", "Actualizar", "user")
+        oid2 = uuid.uuid4().hex
+        settings.add_operation_history(oid2, "update", "Actualizar", triggered_by="user")
         ops_all = settings.get_operation_history(limit=10)
         assert len(ops_all) == 2
         ops_scan = settings.get_operation_history(operation_type="scan", limit=10)

@@ -243,6 +243,14 @@ class SettingsService:
         return self.repo.delete_operation_history(operation_id)
 
     # --- Conversation Sessions (delegated to Repository) ---
+    def create_conversation_session(self, title: str = "Nueva conversación", provider_mode: str = "mock", *, session_id: Optional[str] = None) -> str:
+        """Crear una nueva sesión de conversación y retornar su session_id."""
+        import uuid
+        if session_id is None:
+            session_id = uuid.uuid4().hex
+        self.repo.create_conversation_session(session_id=session_id, title=title, provider_mode=provider_mode)
+        return session_id
+
     def get_conversation_sessions(self, include_archived: bool = False) -> List[Dict[str, Any]]:
         """Obtener lista de sesiones de conversación."""
         return self.repo.get_conversation_sessions(include_archived=include_archived)
@@ -258,6 +266,105 @@ class SettingsService:
     def delete_conversation_session(self, session_id: str, hard: bool = False) -> bool:
         """Eliminar una sesión de conversación (soft delete por defecto)."""
         return self.repo.delete_conversation_session(session_id, hard=hard)
+
+    # --- Conversation Messages (delegated to Repository) ---
+    def add_conversation_message(self, session_id: str, role: str, content: str,
+                                  evidence_json: Optional[str] = None,
+                                  citations_json: Optional[str] = None,
+                                  provider_mode: str = "mock",
+                                  warnings_json: Optional[str] = None,
+                                  tokens_used: Optional[int] = None,
+                                  *, message_id: Optional[str] = None) -> str:
+        """Añadir mensaje a sesión, retorna message_id. Actualiza updated_at y message_count."""
+        import uuid
+        if message_id is None:
+            message_id = uuid.uuid4().hex
+        self.repo.add_conversation_message(
+            message_id=message_id,
+            session_id=session_id,
+            role=role,
+            content=content,
+            evidence_json=evidence_json,
+            citations_json=citations_json,
+            provider_mode=provider_mode,
+            warnings_json=warnings_json,
+            tokens_used=tokens_used,
+        )
+        return message_id
+
+    def get_conversation_messages(self, session_id: str) -> List[Dict[str, Any]]:
+        """Mensajes ordenados por created_at ASC con evidence/citations parseados."""
+        import json
+        messages = self.repo.get_conversation_messages(session_id)
+        for msg in messages:
+            msg["evidence"] = json.loads(msg["evidence_json"]) if msg.get("evidence_json") else []
+            msg["citations"] = json.loads(msg["citations_json"]) if msg.get("citations_json") else {}
+            msg["warnings"] = json.loads(msg["warnings_json"]) if msg.get("warnings_json") else []
+        return messages
+
+    # --- Chats (delegated to Repository) ---
+    def create_chat(self, session_id: Optional[str], title: str = "Nuevo chat", provider_mode: str = "mock", *, chat_id: Optional[str] = None) -> str:
+        """Crear un nuevo chat y retornar su chat_id."""
+        import uuid
+        if chat_id is None:
+            chat_id = uuid.uuid4().hex
+        self.repo.create_chat(chat_id=chat_id, session_id=session_id, title=title, provider_mode=provider_mode)
+        return chat_id
+
+    def get_chat(self, chat_id: str) -> Optional[Dict[str, Any]]:
+        """Obtener un chat por ID."""
+        return self.repo.get_chat(chat_id)
+
+    def rename_chat(self, chat_id: str, title: str) -> bool:
+        """Renombrar un chat."""
+        return self.repo.rename_chat(chat_id, title)
+
+    def delete_chat(self, chat_id: str, hard: bool = False) -> bool:
+        """Eliminar un chat."""
+        return self.repo.delete_chat(chat_id, hard=hard)
+
+    def list_chats(self, session_id: Optional[str] = None, include_archived: bool = False) -> List[Dict[str, Any]]:
+        """Listar chats, opcionalmente filtrados por session_id."""
+        return self.repo.list_chats(session_id=session_id, include_archived=include_archived)
+
+    def get_chat_messages(self, chat_id: str) -> List[Dict[str, Any]]:
+        """Obtener mensajes de un chat con evidence/citations parseados."""
+        import json
+        messages = self.repo.get_chat_messages(chat_id)
+        for msg in messages:
+            msg["evidence"] = json.loads(msg["evidence_json"]) if msg.get("evidence_json") else []
+            msg["citations"] = json.loads(msg["citations_json"]) if msg.get("citations_json") else {}
+            msg["warnings"] = json.loads(msg["warnings_json"]) if msg.get("warnings_json") else []
+        return messages
+
+    def add_chat_message(self, chat_id: str, role: str, content: str,
+                          evidence_json: Optional[str] = None,
+                          citations_json: Optional[str] = None,
+                          provider_mode: str = "mock",
+                          warnings_json: Optional[str] = None,
+                          tokens_used: Optional[int] = None,
+                          *, message_id: Optional[str] = None) -> str:
+        """Añadir mensaje a chat, retorna message_id."""
+        import uuid
+        if message_id is None:
+            message_id = uuid.uuid4().hex
+        self.repo.add_chat_message(
+            message_id=message_id,
+            chat_id=chat_id,
+            role=role,
+            content=content,
+            evidence_json=evidence_json,
+            citations_json=citations_json,
+            provider_mode=provider_mode,
+            warnings_json=warnings_json,
+            tokens_used=tokens_used,
+        )
+        return message_id
+
+    def get_chat_context(self, chat_id: str, max_messages: int = 10) -> List[Dict[str, Any]]:
+        """Obtiene mensajes del chat con evidence/citations parseados, límite max_messages."""
+        messages = self.get_chat_messages(chat_id)
+        return messages[-max_messages:] if len(messages) > max_messages else messages
 
     # --- Search History (delegated to Repository) ---
     def get_search_history(self, limit: int = 50, offset: int = 0,
