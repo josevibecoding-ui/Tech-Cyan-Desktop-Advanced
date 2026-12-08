@@ -232,6 +232,7 @@ class DocumentEngineAdapter:
         ai_provider: Optional[str] = None,
         create_if_missing: bool = True,
         credential_service: Optional[object] = None,
+        settings_service: Optional[object] = None,
         
     ):
 
@@ -239,8 +240,12 @@ class DocumentEngineAdapter:
 
         self.repo = Repository(db_path=db_path, create_if_missing=create_if_missing)
 
-        # Inicializar SettingsService para gestion de configuracion y proveedores
-        self._settings_service = get_settings_service(self.repo)
+        # Inicializar SettingsService: usar el proporcionado o crear el por defecto (vendor)
+        if settings_service is not None:
+            self._settings_service = settings_service
+        else:
+            # Inicializar SettingsService para gestion de configuracion y proveedores (vendor default)
+            self._settings_service = get_settings_service(self.repo)
         self._credential_service = credential_service
         
         # Inyectar settings_service en el credential_service si está disponible

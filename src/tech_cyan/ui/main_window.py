@@ -306,18 +306,31 @@ class MainWindow(ctk.CTk):
     # ─── Inicialización ───
     def _init_adapter(self):
         try:
-            # SettingsService para configuración (A3, A4) - obtener vía adapter
-            # Primero crear adapter sin credential_service
+            # Primero crear adapter (crea repo y SettingsService vendor por defecto)
             self.adapter = DocumentEngineAdapter()
-            self.settings_service = self.adapter.get_settings_service()
+            
+            # Obtener el repo del adapter y crear SettingsService del proyecto con él
+            from tech_cyan.settings_service import SettingsService as ProjectSettingsService
+            repo = self.adapter.repo
+            self.settings_service = ProjectSettingsService(repo)
+            
+            # Reemplazar el SettingsService del adapter por el del proyecto
+            self.adapter._settings_service = self.settings_service
+            
             # HistoryService para historial de conversaciones, búsquedas y operaciones
             from tech_cyan.history_service import HistoryService
             self.history_service = HistoryService(self.settings_service)
-            # CredentialService para Windows Credential Manager (A8) - inyectar settings_service
+            
+            # CredentialService para Windows Credential Manager (A8) - inyectar settings_service del proyecto
             from tech_cyan.settings_service import CredentialService
             self.credential_service = CredentialService(settings_service=self.settings_service)
+            
             # Pasar CredentialService al adapter para autorización API (A8)
             self.adapter._credential_service = self.credential_service
+            
+            # Re-inyectar settings_service del proyecto en credential_service del adapter si existe
+            if self.adapter._credential_service and hasattr(self.adapter._credential_service, 'set_settings_service'):
+                self.adapter._credential_service.set_settings_service(self.settings_service)
             
             # Log de versión y fecha de compilación
             try:
