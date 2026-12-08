@@ -73,4 +73,52 @@ tech-cyan          # Lanza GUI
 
 ---
 
+## Fix: Import path documental (08/12/2026)
+
+**Problema**: El paquete `documental` se instaló en modo editable apuntando a `Tech-Cyan-Desktop-Advanced\vendor\document_engine` (copia original), mientras que los cambios se hacían en `Tech-Cyan-Adjustments\vendor\document_engine`. PyInstaller compilaba el motor desde la ubicación incorrecta, resultando en formato FTS5 antiguo (sin logs `[SEARCH]`, "Índice FTS5 reconstruido" con formato viejo).
+
+**Solución aplicada**:
+
+```powershell
+# 1. Desinstalar editable incorrecto
+pip uninstall agente-documental -y
+
+# 2. Instalar desde la ubicación correcta (Tech-Cyan-Adjustments)
+pip install -e C:\workspace\Tech-Cyan-Adjustments\vendor\document_engine
+
+# 3. Verificar
+python -c "import documental; print(documental.__file__)"
+# Debe mostrar: C:\workspace\Tech-Cyan-Adjustments\vendor\document_engine\src\documental\__init__.py
+
+# 4. Backup base de datos, rebuild y restaurar
+Copy-Item -Path "dist\TechCyanDesktop\database" -Destination "dist\TechCyanDesktop\database_backup" -Recurse -Force
+pyinstaller --clean --noconfirm TechCyanDesktopAdvanced.spec
+Remove-Item -Path "dist\TechCyanDesktopAdvanced\database" -Recurse -Force -ErrorAction SilentlyContinue
+Copy-Item -Path "dist\TechCyanDesktop\database_backup" -Destination "dist\TechCyanDesktopAdvanced\database" -Recurse -Force
+```
+
+**Verificación exitosa**:
+- Build date en logs: `2026-12-08 10:54:53`
+- Logs `[SEARCH]` presentes en búsqueda FTS5
+- `rebuild-index` muestra: `Índice FTS5 reconstruido: 53 documentos`
+- Búsqueda "Teorias del aprendizaje": 1 resultado, 5 páginas coincidentes
+
+### Instrucciones para merge desde main
+
+Al hacer merge desde la rama `main` (que puede tener la instalación editable apuntando a `Tech-Cyan-Desktop-Advanced`), ejecutar **siempre** tras el merge:
+
+```powershell
+# Forzar reinstalación editable desde la ubicación correcta del repo actual
+pip uninstall agente-documental -y
+pip install -e .\vendor\document_engine
+
+# Verificar antes de compilar
+python -c "import documental; print(documental.__file__)"
+# Debe resolver a .\vendor\document_engine\src\documental\__init__.py
+```
+
+> **Nota**: Mantener dos copias del proyecto (`Tech-Cyan-Desktop-Advanced` y `Tech-Cyan-Adjustments`) es fuente de confusión. Se recomienda renombrar la carpeta original (ej. `_OLD`) o eliminarla si ya no se usa.
+
+---
+
 > **Nota**: Este proyecto sigue un proceso de validación por fases con dictámenes documentados. "Completado" significa validado con evidencia; "condicionado" requiere autorización explícita. No hay cierre global prematuro: las deudas y validaciones pendientes están declaradas y trazadas.
