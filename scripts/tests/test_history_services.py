@@ -233,72 +233,75 @@ class TestSettingsService:
 
     def test_conversation_methods(self, temp_db):
         settings, repo = temp_db
+        history = HistoryService(settings)
 
         # create_conversation_session
-        sid = settings.create_conversation_session("Test", "mock")
+        sid = history.create_conversation_session("Test", "mock")
         assert sid is not None
 
         # get_conversation_sessions
-        sessions = settings.get_conversation_sessions()
+        sessions = history.get_conversation_sessions()
         assert len(sessions) == 1
         assert sessions[0]["title"] == "Test"
 
         # get_conversation_session
-        session = settings.get_conversation_session(sid)
+        session = history.get_conversation_session(sid)
         assert session["session_id"] == sid
 
         # update_conversation_session
-        settings.update_conversation_session(sid, title="Nuevo")
-        updated = settings.get_conversation_session(sid)
+        history.update_conversation_session(sid, title="Nuevo")
+        updated = history.get_conversation_session(sid)
         assert updated["title"] == "Nuevo"
 
         # delete_conversation_session (soft)
-        settings.delete_conversation_session(sid, hard=False)
-        sessions = settings.get_conversation_sessions(include_archived=True)
+        history.delete_conversation_session(sid, hard=False)
+        sessions = history.get_conversation_sessions(include_archived=True)
         assert any(s["session_id"] == sid and s["is_archived"] == 1 for s in sessions)
 
         # hard delete
-        settings.delete_conversation_session(sid, hard=True)
-        sessions = settings.get_conversation_sessions(include_archived=True)
+        history.delete_conversation_session(sid, hard=True)
+        sessions = history.get_conversation_sessions(include_archived=True)
         assert not any(s["session_id"] == sid for s in sessions)
 
     def test_message_methods(self, temp_db):
         settings, repo = temp_db
+        history = HistoryService(settings)
 
-        sid = settings.create_conversation_session("Test", "mock")
-        mid = settings.add_conversation_message(
+        sid = history.create_conversation_session("Test", "mock")
+        mid = history.add_conversation_message(
             session_id=sid, role="user", content="Hola",
-            evidence_json='[{"id":"E1"}]', citations_json='{"valid":["E1"]}',
-            provider_mode="mock", warnings_json='["warn"]', tokens_used=10
+            evidence=[{"id": "E1"}], citations={"valid": ["E1"]},
+            provider_mode="mock", warnings=["warn"], tokens_used=10
         )
         assert mid is not None
 
-        messages = settings.get_conversation_messages(sid)
+        messages = history.get_conversation_messages(sid)
         assert len(messages) == 1
         assert messages[0]["message_id"] == mid
         assert messages[0]["role"] == "user"
-        evidence = json.loads(messages[0]["evidence_json"])
+        evidence = messages[0]["evidence"]
         assert evidence[0]["id"] == "E1"
 
     def test_search_history_methods(self, temp_db):
         settings, repo = temp_db
+        history = HistoryService(settings)
 
-        sid = settings.add_search_history("query test", '{"tipo":"doc"}', 10, "mock", "doc1")
+        sid = history.add_search_history("query test", '{"tipo":"doc"}', 10, "mock", "doc1")
         assert sid is not None
 
-        searches = settings.get_search_history(limit=10)
+        searches = history.get_search_history(limit=10)
         assert len(searches) == 1
         assert searches[0]["query"] == "query test"
         assert searches[0]["results_count"] == 10
         # El id devuelto debe ser el id persistido (base de delete_search_history)
         assert searches[0]["search_id"] == sid
 
-        settings.delete_search_history(sid)
-        assert len(settings.get_search_history()) == 0
+        history.delete_search_history(sid)
+        assert len(history.get_search_history()) == 0
 
-        settings.add_search_history("q1", "{}", 1, "mock")
-        settings.add_search_history("q2", "{}", 2, "mock")
-        count = settings.clear_search_history()
+        history.add_search_history("q1", "{}", 1, "mock")
+        history.add_search_history("q2", "{}", 2, "mock")
+        count = history.clear_search_history()
         assert count == 2
 
     def test_operation_history_methods(self, temp_db):

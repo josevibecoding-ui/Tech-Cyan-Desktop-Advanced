@@ -34,7 +34,7 @@ class HistoryService:
         self.repo = settings_service.repo
 
     # ============================================================
-    # CONVERSACIONES
+    # CONVERSACIONES (implementación directa usando repo)
     # ============================================================
 
     def create_conversation_session(
@@ -42,24 +42,31 @@ class HistoryService:
     ) -> str:
         """Crea una nueva sesión de conversación y retorna su session_id."""
         session_id = uuid.uuid4().hex
-        self.settings.create_conversation_session(session_id=session_id, title=title, provider_mode=provider_mode)
+        self.repo.create_conversation_session(session_id, title, provider_mode)
         return session_id
 
     def get_conversation_sessions(self, include_archived: bool = False) -> List[Dict[str, Any]]:
         """Lista sesiones ordenadas por updated_at DESC."""
-        return self.settings.get_conversation_sessions(include_archived=include_archived)
+        return self.repo.get_conversation_sessions(include_archived=include_archived)
 
     def get_conversation_session(self, session_id: str) -> Optional[Dict[str, Any]]:
-        return self.settings.get_conversation_session(session_id)
+        return self.repo.get_conversation_session(session_id)
 
     def update_conversation_session(
         self, session_id: str, title: Optional[str] = None, is_archived: Optional[bool] = None
     ) -> bool:
-        return self.settings.update_conversation_session(session_id, title=title, is_archived=is_archived)
+        fields = {}
+        if title is not None:
+            fields["title"] = title
+        if is_archived is not None:
+            fields["is_archived"] = 1 if is_archived else 0
+        if not fields:
+            return True
+        return self.repo.update_conversation_session(session_id, **fields)
 
     def delete_conversation_session(self, session_id: str, hard: bool = False) -> bool:
         """Soft delete por defecto (is_archived=1)."""
-        return self.settings.delete_conversation_session(session_id, hard=hard)
+        return self.repo.delete_conversation_session(session_id, hard=hard)
 
     # Alias para compatibilidad con tests
     create_session = create_conversation_session
@@ -83,7 +90,7 @@ class HistoryService:
         evidence_json = json.dumps(evidence, ensure_ascii=False) if evidence else None
         citations_json = json.dumps(citations, ensure_ascii=False) if citations else None
         warnings_json = json.dumps(warnings or [], ensure_ascii=False)
-        self.settings.add_conversation_message(
+        self.repo.add_conversation_message(
             session_id=session_id,
             role=role,
             content=content,
@@ -98,7 +105,7 @@ class HistoryService:
 
     def get_conversation_messages(self, session_id: str) -> List[Dict[str, Any]]:
         """Mensajes ordenados por created_at ASC con evidence/citations parseados."""
-        messages = self.settings.get_conversation_messages(session_id)
+        messages = self.repo.get_conversation_messages(session_id)
         for msg in messages:
             msg["evidence"] = json.loads(msg["evidence_json"]) if msg.get("evidence_json") else []
             msg["citations"] = json.loads(msg["citations_json"]) if msg.get("citations_json") else {}
@@ -188,7 +195,8 @@ class HistoryService:
         warnings_json = json.dumps(warnings, ensure_ascii=False) if warnings else None
         errors_json = json.dumps(errors, ensure_ascii=False) if errors else None
         doc_ids_json = json.dumps(doc_ids, ensure_ascii=False) if doc_ids else None
-        self.settings.add_search_history(
+        self.repo.add_search_history(
+            search_id=search_id,
             query=query,
             filters_json=filters_json,
             results_count=results_count,
@@ -199,7 +207,6 @@ class HistoryService:
             errors_json=errors_json,
             index_state=index_state,
             doc_ids_json=doc_ids_json,
-            search_id=search_id,
         )
         return search_id
 
@@ -208,7 +215,7 @@ class HistoryService:
                             date_from: Optional[str] = None,
                             date_to: Optional[str] = None,
                             query_contains: Optional[str] = None) -> List[Dict[str, Any]]:
-        history = self.settings.get_search_history(
+        history = self.repo.get_search_history(
             limit=limit, offset=offset, search_type=search_type,
             date_from=date_from, date_to=date_to, query_contains=query_contains
         )
@@ -220,10 +227,10 @@ class HistoryService:
         return history
 
     def delete_search_history(self, search_id: str) -> bool:
-        return self.settings.delete_search_history(search_id)
+        return self.repo.delete_search_history(search_id)
 
     def clear_search_history(self) -> int:
-        return self.settings.clear_search_history()
+        return self.repo.clear_search_history()
 
     def clear_conversation_sessions(self) -> int:
         """Limpiar todo el historial de sesiones de conversación con cascada."""

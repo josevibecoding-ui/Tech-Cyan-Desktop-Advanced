@@ -1010,6 +1010,10 @@ class MainWindow(ctk.CTk):
             self._refresh_engine_status()
         elif view_name == "configuracion":
             self._refresh_config()
+        elif view_name == "historial":
+            self._historial_cargar_conversaciones()
+            self._historial_cargar_busquedas()
+            self._historial_cargar_operaciones()
 
     def _show_inicio(self): self._switch_view("inicio")
     def _show_busqueda(self): self._switch_view("busqueda")
@@ -2405,15 +2409,15 @@ class MainWindow(ctk.CTk):
 
     # --- Consultas (Historial de búsquedas/consultas) ---
     def _historial_cargar_conversaciones(self):
-        """Carga el historial de consultas/búsquedas en la vista Consultas."""
-        with operation_log(historial_logger, "historial_cargar_consultas"):
-            historial_logger.info("Iniciando carga de historial de consultas")
+        """Carga el historial de sesiones de conversación en la vista Consultas."""
+        with operation_log(historial_logger, "historial_cargar_conversaciones"):
+            historial_logger.info("Iniciando carga de historial de conversaciones")
             for widget in self.historial_conv_list_frame.winfo_children():
                 widget.destroy()
             try:
-                # Cargar historial de búsquedas/consultas en lugar de sesiones de conversación
-                searches = self.history_service.get_search_history(limit=100)
-                historial_logger.debug(f"Obtenidas {len(searches)} búsquedas del historial (sin filtros)")
+                # Cargar sesiones de conversación
+                sessions = self.history_service.get_conversation_sessions(include_archived=False)
+                historial_logger.debug(f"Obtenidas {len(sessions)} sesiones del historial (sin filtros)")
                 
                 # Client-side filtering
                 query_filter = self.historial_conv_search_entry.get().strip().lower() if hasattr(self, 'historial_conv_search_entry') else ""
@@ -2421,44 +2425,66 @@ class MainWindow(ctk.CTk):
                 historial_logger.debug(f"Filtros aplicados - query: '{query_filter}', provider: '{provider_filtro}'")
                 
                 if query_filter:
-                    searches = [s for s in searches if query_filter in s.get("query", "").lower()]
+                    sessions = [s for s in sessions if query_filter in s.get("title", "").lower()]
                 if provider_filtro != "Todos":
-                    searches = [s for s in searches if s.get("provider_mode") == provider_filtro]
+                    sessions = [s for s in sessions if s.get("provider_mode") == provider_filtro]
                 
-                historial_logger.info(f"Historial filtrado: {len(searches)} consultas mostradas (query_filter='{query_filter}', provider='{provider_filtro}')")
+                historial_logger.info(f"Historial filtrado: {len(sessions)} conversaciones mostradas (query_filter='{query_filter}', provider='{provider_filtro}')")
                 
-                if not searches:
-                    historial_logger.info("No hay consultas para mostrar (vacío tras filtros)")
+                if not sessions:
+                    historial_logger.info("No hay conversaciones para mostrar (vacío tras filtros)")
                     empty = ctk.CTkLabel(self.historial_conv_list_frame, text="Sin consultas", font=self.FONTS["body"], text_color=COLORS["text_secondary"])
                     empty.grid(row=0, column=0, padx=20, pady=40)
                     return
                 
-                for i, search in enumerate(searches):
-                    search_id = search.get("search_id", "unknown")
-                    query_preview = search.get("query", "")[:50]
-                    historial_logger.debug(f"Creando item #{i}: search_id={search_id}, query='{query_preview}'")
-                    self._crear_consulta_item(search, i)
+                for i, session in enumerate(sessions):
+                    session_id = session.get("session_id", "unknown")
+                    title_preview = session.get("title", "")[:50]
+                    historial_logger.debug(f"Creando item #{i}: session_id={session_id}, title='{title_preview}'")
+                    self._crear_conversacion_item(session, i)
                     
             except Exception as e:
-                historial_logger.error(f"Error cargando consultas: {e}", exc_info=True)
-                empty = ctk.CTkLabel(self.historial_conv_list_frame, text=f"Error cargando consultas: {e}", font=self.FONTS["body"], text_color=COLORS["error"])
+                historial_logger.error(f"Error cargando conversaciones: {e}", exc_info=True)
+                empty = ctk.CTkLabel(self.historial_conv_list_frame, text=f"Error cargando conversaciones: {e}", font=self.FONTS["body"], text_color=COLORS["error"])
                 empty.grid(row=0, column=0, padx=20, pady=40)
 
     def _crear_conversacion_item(self, session: dict, index: int):
-        card = ModernCard(self.historial_conv_list_frame)
-        card.grid(row=index, column=0, sticky="ew", padx=8, pady=4)
-        card.grid_columnconfigure(1, weight=1)
+        """Crea una tarjeta para una sesión de conversación con hover y click para abrir en Preguntar."""
+        session_id = session.get("session_id", "")
         title = session.get("title", "Sin título")
-        ctk.CTkLabel(card, text=title, font=self.FONTS["body"], text_color=COLORS["text_primary"], anchor="w", wraplength=400).grid(row=0, column=0, padx=12, pady=(10, 2), sticky="w")
         updated = session.get("updated_at", "")[:16].replace("T", " ")
         count = session.get("message_count", 0)
         provider = session.get("provider_mode", "mock")
-        meta_text = f"{updated} · {count} msg · {provider}"
-        ctk.CTkLabel(card, text=meta_text, font=self.FONTS["body_small"], text_color=COLORS["text_secondary"], anchor="w").grid(row=1, column=0, padx=12, pady=(0, 10), sticky="w")
+        
+        historial_logger.debug(f"Creando tarjeta conversación #{index}: session_id={session_id}, title='{title}', msg_count={count}")
+        
+        card = ModernCard(self.historial_conv_list_frame)
+        card.grid(row=index, column=0, sticky="ew", padx=8, pady=4)
+        card.grid_columnconfigure(1, weight=1)
+        
+        # Hacer la tarjeta clickeable para abrir en Preguntar
+        card.bind("<Button-1>", lambda e, sid=session_id: self._historial_abrir_conversacion(sid))
+        card.bind("<Enter>", lambda e: card.configure(cursor="hand2"))
+        card.bind("<Leave>", lambda e: card.configure(cursor=""))
+        
+        # Título (clickeable)
+        lbl_title = ctk.CTkLabel(card, text=title, font=self.FONTS["body"], text_color=COLORS["text_primary"], anchor="w", wraplength=400)
+        lbl_title.grid(row=0, column=0, padx=12, pady=(10, 2), sticky="w")
+        lbl_title.bind("<Button-1>", lambda e, sid=session_id: self._historial_abrir_conversacion(sid))
+        lbl_title.bind("<Enter>", lambda e: card.configure(cursor="hand2"))
+        lbl_title.bind("<Leave>", lambda e: card.configure(cursor=""))
+        
+        meta = f"{updated} · {count} msg · {provider}"
+        lbl_meta = ctk.CTkLabel(card, text=meta, font=self.FONTS["body_small"], text_color=COLORS["text_secondary"], anchor="w")
+        lbl_meta.grid(row=1, column=0, padx=12, pady=(0, 10), sticky="w")
+        lbl_meta.bind("<Button-1>", lambda e, sid=session_id: self._historial_abrir_conversacion(sid))
+        lbl_meta.bind("<Enter>", lambda e: card.configure(cursor="hand2"))
+        lbl_meta.bind("<Leave>", lambda e: card.configure(cursor=""))
+        
         btn_frame = ctk.CTkFrame(card, fg_color="transparent")
         btn_frame.grid(row=0, column=1, rowspan=2, padx=8, sticky="e")
         ModernButton(btn_frame, text="Abrir", variant="ghost", width=70, command=lambda s=session: self._historial_abrir_conversacion(s)).pack(side="left", padx=2)
-        ModernButton(btn_frame, text="🗑️", variant="ghost", width=30, command=lambda s=session: self._historial_confirmar_eliminar(s)).pack(side="left", padx=2)
+        ModernButton(btn_frame, text="🗑️", variant="ghost", width=30, command=lambda s=session: self._historial_confirmar_eliminar_conversacion(s)).pack(side="left", padx=2)
 
     def _crear_consulta_item(self, search: dict, index: int):
         """Crea una tarjeta para una consulta/búsqueda histórica con hover y click para abrir en Preguntar."""
@@ -2629,17 +2655,25 @@ class MainWindow(ctk.CTk):
             self._historial_cargar_conversaciones()
             self._historial_abrir_conversacion({"session_id": self._current_conversation_session_id, "title": "Nueva conversación"})
 
-    def _historial_confirmar_eliminar(self, session: dict):
+    def _historial_confirmar_eliminar_conversacion(self, session: dict):
         with operation_log(logger, "historial_eliminar_conversacion", session_id=session.get("session_id", "")):
             import tkinter.messagebox as messagebox
             if messagebox.askyesno("Eliminar conversación", f"¿Eliminar '{session.get('title', 'sin título')}'?\nEsta acción no se puede deshacer."):
-                self.history_service.delete_conversation_session(session["session_id"])
-                self._historial_cargar_conversaciones()
-                if self._current_conversation_session_id == session["session_id"]:
-                    self._current_conversation_session_id = None
-                    self.historial_chat_title.configure(text="Selecciona una conversación")
-                    for widget in self.historial_chat_messages.winfo_children():
-                        widget.destroy()
+                try:
+                    self.history_service.delete_conversation_session(session["session_id"])
+                    self._historial_cargar_conversaciones()
+                    if self._current_conversation_session_id == session["session_id"]:
+                        self._current_conversation_session_id = None
+                        if hasattr(self, 'historial_chat_title'):
+                            self.historial_chat_title.configure(text="Selecciona una conversación")
+                        if hasattr(self, 'historial_chat_messages'):
+                            for widget in self.historial_chat_messages.winfo_children():
+                                widget.destroy()
+                    self._show_info("Conversación eliminada")
+                except Exception as e:
+                    logger.error(f"Error eliminando conversación: {e}", exc_info=True)
+                    self._show_error(f"Error eliminando conversación: {e}")
+                    raise  # Re-raise para que operation_log marque la operación como fallida
 
     def _historial_enviar_mensaje(self):
         text = self.historial_chat_input.get("1.0", "end").strip()
