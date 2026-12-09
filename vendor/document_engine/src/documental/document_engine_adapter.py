@@ -881,7 +881,7 @@ class DocumentEngineAdapter:
                 evidence_limit=limit,
                 evidence_items=limit * 2,
                 repo=self.repo,
-                api_authorized=self._is_api_authorized(),
+                api_authorized=self._is_api_authorized() if mode == "api" else True,
                 credential_service=self._credential_service,
                 provider_id="api",
             )
@@ -1613,7 +1613,7 @@ class DocumentEngineAdapter:
                 evidence_limit=8,
                 evidence_items=12,
                 repo=self.repo,
-                api_authorized=self._is_api_authorized(),
+                api_authorized=self._is_api_authorized() if mode == "api" else True,
                 credential_service=self._credential_service,
                 provider_id="api",
             )

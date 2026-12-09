@@ -2284,6 +2284,17 @@ class MainWindow(ctk.CTk):
         except Exception:
             pass
 
+    def report_callback_exception(self, exc, val, tb):
+        """Manejador global de excepciones en callbacks de Tkinter.
+        Evita que la aplicación se cierre por errores no controlados en callbacks.
+        """
+        logger.error("Excepción no controlada en un callback de Tk",
+                     exc_info=(exc, val, tb))
+        try:
+            self._show_error(f"{exc.__name__}: {val}")
+        except Exception:
+            pass
+
     # ─── Cierre Coordinado ───
     def on_closing(self):
         with operation_log(logger, "cierre", maintenance_running=self._maintenance_running):
