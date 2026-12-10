@@ -33,6 +33,7 @@ import customtkinter as ctk
 from documental.document_engine_adapter import DocumentEngineAdapter
 from documental.models import OperationResult, CleanupReportDTO
 from documental.database import Repository
+import f4_1_compat as compat
 
 
 class DeterministicEvent:
@@ -907,6 +908,7 @@ def test_b3r4_flags_cleanup_on_success_error_close():
         
         default_flags = {
             "adapter": Mock(),
+            "history_service": compat.history_service_stub(),
             "_closing": False,
             "_maintenance_running": False,
             "_cleanup_confirmation_open": False,

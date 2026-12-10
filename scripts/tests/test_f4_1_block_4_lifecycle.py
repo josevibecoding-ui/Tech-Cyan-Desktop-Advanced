@@ -271,6 +271,7 @@ def make_app(adapter=None, job_queue=None, after_stub=None, widget_error=None):
 
     obj.__dict__.update({
         "adapter": adapter,
+        "history_service": compat.history_service_stub(),
         "_closing": False,
         "_shutdown_pending": False,
         "_shutdown_started": False,

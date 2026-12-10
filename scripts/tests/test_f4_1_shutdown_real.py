@@ -185,6 +185,7 @@ def make_app(close_error=None, destroy_error=None, job_queue=None):
     # tiene prioridad, por lo que `obj.after(...)` usa el stub.
     obj.__dict__.update({
         "adapter": adapter,
+        "history_service": compat.history_service_stub(),
         "_closing": False,
         "_shutdown_pending": False,
         "_shutdown_started": False,

@@ -23,6 +23,7 @@ for p in (repo_root, repo_root / "src",
 
 import tech_cyan.ui.main_window as mw
 from tech_cyan.ui.main_window import MainWindow
+import f4_1_compat as compat
 from documental.models import OperationResult
 
 
@@ -115,6 +116,7 @@ def bare_app(adapter=None, job_queue=None, after=None):
     obj = MainWindow.__new__(MainWindow)
     obj.__dict__.update({
         "adapter": adapter or FakeAdapter(),
+        "history_service": compat.history_service_stub(),
         "_closing": False,
         "_maintenance_running": False,
         "_cleanup_confirmation_open": False,

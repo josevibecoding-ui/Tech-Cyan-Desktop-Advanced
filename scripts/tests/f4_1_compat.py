@@ -37,6 +37,17 @@ def run_maintenance(obj, operation, confirmed=False):
         obj, operation, DISPLAY_NAMES[operation], op_func)
 
 
+def history_service_stub():
+    """Doble mínimo de `HistoryService` para los dobles de `MainWindow`."""
+    from unittest.mock import Mock
+    svc = Mock()
+    svc.add_operation_history.return_value = True
+    svc.mark_operation_running.return_value = True
+    svc.mark_operation_completed.return_value = True
+    svc.mark_operation_failed.return_value = True
+    return svc
+
+
 def display_result(obj, data):
     """Contrato antiguo -> `_display_maintenance_result` real (tupla de 4)."""
     if len(data) == 2:
