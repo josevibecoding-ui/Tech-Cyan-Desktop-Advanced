@@ -628,6 +628,7 @@ class Repository:
                          WHERE p.quality_status IN ('empty','ocr_required')
                             OR (p.quality_status = 'suspicious'
                                 AND (p.extraction_method IS NULL OR p.extraction_method != 'ocr'))
+                            OR (p.text IS NULL AND p.extraction_method IS NULL AND p.quality_status IS NULL)
                          ORDER BY d.relative_path, p.page_number"""
             if limit:
                 sql += f" LIMIT {int(limit)}"

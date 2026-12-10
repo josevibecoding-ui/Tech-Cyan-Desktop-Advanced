@@ -41,25 +41,52 @@ def _handle_duplicado(repo, origen: str, fi: dict, meta: dict, did: str, conn=No
     return True
 
 
-def _handle_modificado(repo, fp: Path, fi: dict, did: str, use_ocr: bool, conn=None) -> bool:
-    """Procesa un documento modificado con staging transaccional."""
-    pr_new = extract_pdf(fp, use_ocr=use_ocr)
+def _documentos_sin_datos_derivados(repo, conn=None) -> set:
+    """Documentos con páginas sin datos derivados (text/quality_status/extraction_method NULL).
 
-    (conn if conn is not None else repo.conn).execute("SAVEPOINT staging")
+    Es el estado que deja `clean_derived_data`: el hash del documento sigue vigente,
+    pero sus páginas no tienen texto ni estado de extracción, así que el documento
+    debe reextraerse aunque el fichero de origen no haya cambiado.
+    """
+    c = conn if conn is not None else repo.conn
+    rows = c.execute(
+        "SELECT DISTINCT document_id FROM pages "
+        "WHERE text IS NULL AND extraction_method IS NULL AND quality_status IS NULL"
+    ).fetchall()
+    return {r[0] for r in rows}
+
+
+def _handle_modificado(repo, fp: Path, fi: dict, meta: dict, did: str, use_ocr: bool, conn=None) -> bool:
+    """Procesa un documento modificado con staging transaccional.
+
+    Devuelve False si la extracción no produjo ninguna página (fallo total del
+    lector): en ese caso las páginas previas se conservan intactas. Una página en
+    blanco marcada como 'failed' NO invalida el resto del documento.
+    """
+    pr_new = extract_pdf(fp, use_ocr=use_ocr)
+    paginas = [p for p in pr_new if p.get("page_number", 0) > 0]
+    if not paginas:
+        logger.error("Extracción sin páginas para %s: se conservan las páginas previas", fp.name)
+        return False
+
+    c = conn if conn is not None else repo.conn
+    c.execute("SAVEPOINT staging")
     try:
-        for p in pr_new:
-            staging_id = f"{fi['document_id']}-staging-p{p['page_number']}"
+        repo.delete_document_pages(did, conn=conn)
+        for p in paginas:
             repo.insert_page(
-                staging_id, did, p["page_number"],
+                f"{did}-p{p['page_number']}", did, p["page_number"],
                 p["text"], p["extraction_method"], p["quality_status"],
                 p["error_message"], p.get("ocr_engine"),
                 p.get("ocr_language"), p.get("ocr_version"),
                 conn=conn)
-
-        repo.delete_document_pages(did, conn=conn)
-        (conn if conn is not None else repo.conn).execute("RELEASE SAVEPOINT staging")
+        c.execute(
+            "UPDATE documents SET content_sha256=?, file_size=?, modified_at=?, page_count=?, "
+            "status='indexed', last_processed_at=datetime('now') WHERE document_id=?",
+            (meta["content_sha256"], meta["file_size"], meta["modified_at"], len(paginas), did))
+        c.execute("RELEASE SAVEPOINT staging")
     except Exception as e:
-        (conn if conn is not None else repo.conn).execute("ROLLBACK TO SAVEPOINT staging")
+        c.execute("ROLLBACK TO SAVEPOINT staging")
         raise RuntimeError(f"Error staging: {e}")
     return True
 
@@ -131,6 +158,9 @@ def update_collection(
         # Clasificar por huella de contenido
         plan = []
         hash_to_doc = {}
+        # Documentos cuyo texto/estado de extracción fue eliminado (p. ej. por
+        # `clean_derived_data`): deben reextraerse aunque su hash no haya cambiado.
+        docs_sin_datos = _documentos_sin_datos_derivados(repo, conn=conn)
 
         for fi in files:
             fp = Path(fi["filepath"])
@@ -157,7 +187,10 @@ def update_collection(
                     (conn if conn is not None else repo.conn).execute(
                         "UPDATE documents SET file_size=?, modified_at=? WHERE document_id=?",
                         (meta["file_size"], meta["modified_at"], fi["document_id"]))
-                plan.append((fi, meta, "sin_cambios", None))
+                if fi["document_id"] in docs_sin_datos:
+                    plan.append((fi, meta, "modificado", None))
+                else:
+                    plan.append((fi, meta, "sin_cambios", None))
             elif not doc.get("content_sha256") and (doc.get("page_count") or 0) > 0:
                 (conn if conn is not None else repo.conn).execute(
                     "UPDATE documents SET content_sha256=?, file_size=?, modified_at=? WHERE document_id=?",
@@ -182,7 +215,7 @@ def update_collection(
 
         # Procesar y construir reporte por archivo
         report = {}
-        total_new = total_modified = total_duplicates = total_pages = total_ocr = 0
+        total_new = total_modified = total_duplicates = total_pages = total_ocr = total_errores = 0
 
         for fi, meta, accion, origen in todo:
             did = fi["document_id"]
@@ -198,7 +231,10 @@ def update_collection(
                 continue
 
             if accion == "modificado":
-                _handle_modificado(repo, fp, fi, did, use_ocr, conn=conn)
+                if not _handle_modificado(repo, fp, fi, meta, did, use_ocr, conn=conn):
+                    report[fn] = {"action": "error", "error": "extraccion_fallida"}
+                    total_errores += 1
+                    continue
                 # Contar páginas reprocesadas
                 pages_after = repo.get_pages_by_document(did, conn=conn)
                 ocr_after = sum(1 for p in pages_after if p.get("extraction_method") == "ocr")
@@ -224,6 +260,7 @@ def update_collection(
             "paginas_ocr": total_ocr,
             "sin_cambios": len([p for p in plan if p[2] == "sin_cambios"]),
             "no_encontrados": len(missing),
+            "errores": total_errores,
         }
 
         # Reconstruir índice FTS5 automáticamente tras actualizar
@@ -232,6 +269,8 @@ def update_collection(
 
         msg = (f"Actualización completada: {total_new} nuevos, {total_modified} modificados, "
                f"{total_duplicates} duplicados | {total_pages} páginas ({total_ocr} OCR) | FTS5: {fts_count} filas")
+        if total_errores:
+            msg += f" | {total_errores} errores (páginas previas conservadas)"
 
         return OperationResult.success_result(msg, {"report": report, "summary": summary})
     except Exception as e:
