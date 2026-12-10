@@ -102,7 +102,8 @@ class TestSettingsService:
     def test_operation_markers(self, temp_db):
         """SettingsService debe exponer mark_operation_running, completed, failed."""
         history, settings, repo = temp_db
-        op_id = settings.add_operation_history("scan", "Escanear", "user")
+        op_id = "op-test-markers-1"
+        settings.add_operation_history(op_id, "scan", "Escanear")
         
         # Marcar RUNNING
         settings.mark_operation_running(op_id)
@@ -110,12 +111,13 @@ class TestSettingsService:
         assert status == "running"
         
         # Marcar COMPLETED
-        settings.mark_operation_completed(op_id, "OK", items_processed=5)
+        settings.mark_operation_completed(op_id, success=True, result_summary="OK", items_processed=5)
         status = repo.get_operation_status(op_id)
         assert status == "completed"
         
         # Marcar FAILED
-        op_id2 = settings.add_operation_history("clean", "Limpiar", "user")
+        op_id2 = "op-test-markers-2"
+        settings.add_operation_history(op_id2, "clean", "Limpiar")
         settings.mark_operation_failed(op_id2, "DISK_FULL", "No hay espacio")
         status = repo.get_operation_status(op_id2)
         assert status == "failed"
@@ -164,7 +166,8 @@ class TestCritical:
         history, settings, repo = temp_db
         
         # 1. Iniciar operación de limpieza
-        op_id = settings.add_operation_history("clean_derived", "Limpieza Datos Derivados", "user")
+        op_id = "op-test-clean-derived-1"
+        settings.add_operation_history(op_id, "clean_derived", "Limpieza Datos Derivados")
         
         # 2. Marcar RUNNING antes de limpiar
         settings.mark_operation_running(op_id)
@@ -173,7 +176,7 @@ class TestCritical:
         # 3. Simular limpieza (en test real no se borran datos)
         
         # 4. Marcar completado con resultado
-        settings.mark_operation_completed(op_id, "Completado", items_processed=0, ocr_pages=0)
+        settings.mark_operation_completed(op_id, success=True, result_summary="Completado", items_processed=0, ocr_pages=0)
         assert repo.get_operation_status(op_id) == "completed"
         
         # 5. Verificar que el historial persiste aunque datos derivados se perdieron
