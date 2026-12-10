@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import logging
 import uuid
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Union
 
 from .settings_service import SettingsService
 from .models import (
@@ -428,16 +428,25 @@ class HistoryService:
         """Marca operación como COMPLETED."""
         return self.settings.mark_operation_completed(
             operation_id=operation_id,
+            success=success,
             result_summary=result_summary,
             items_processed=items_processed,
             ocr_pages=ocr_pages,
         )
 
-    def mark_operation_failed(self, operation_id: str, error_code: str, errors: List[str]) -> bool:
-        """Marca operación como FAILED."""
+    def mark_operation_failed(self, operation_id: str, error_code: str, errors: Union[List[str], str]) -> bool:
+        """Marca operación como FAILED.
+
+        Acepta una lista de errores o un mensaje único (las llamadas de la UI
+        pasan el mensaje del error). El mensaje se conserva como `result_summary`
+        y `errors` se persiste siempre como lista JSON.
+        """
+        if isinstance(errors, str):
+            errors = [errors]
         return self.settings.mark_operation_failed(
             operation_id=operation_id,
             error_code=error_code,
+            result_summary=errors[0] if errors else "Falló",
             errors=errors,
         )
 

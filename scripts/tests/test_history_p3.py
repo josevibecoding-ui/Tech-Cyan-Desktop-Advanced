@@ -152,6 +152,32 @@ class TestHistoryService:
         status = history.get_operation_status(op_id2)
         assert status == "failed"
 
+    def test_operation_failed_acepta_mensaje_unico(self, temp_db):
+        """Un mensaje suelto debe persistirse como lista de errores y como resumen."""
+        history, settings, repo = temp_db
+        op_id = history.start_operation("clean", "Limpiar Datos Derivados")
+        history.mark_operation_failed(op_id, "CANCELLED", "Operación cancelada")
+        detail = repo.get_operation_detail(op_id)
+        assert detail["status"] == "failed"
+        assert json.loads(detail["errors_json"]) == ["Operación cancelada"]
+        assert detail["result_summary"] == "Operación cancelada"
+
+    def test_operation_completed_propaga_success_false(self, temp_db):
+        """success=False debe dejar la operación en 'failed', no en 'completed'."""
+        history, settings, repo = temp_db
+        op_id = history.start_operation("clean", "Limpiar Datos Derivados")
+        history.mark_operation_completed(op_id, success=False, result_summary="Fallo")
+        assert repo.get_operation_status(op_id) == "failed"
+
+    def test_operation_failed_preserva_error_con_saltos(self, temp_db):
+        """Un error multilínea debe persistirse como lista sin perder caracteres."""
+        history, settings, repo = temp_db
+        op_id = history.start_operation("clean", "Limpiar Datos Derivados")
+        history.mark_operation_failed(op_id, "DISK_FULL", "Error: disco lleno\nRevise el espacio")
+        detail = repo.get_operation_detail(op_id)
+        assert json.loads(detail["errors_json"]) == ["Error: disco lleno\nRevise el espacio"]
+        assert detail["result_summary"] == "Error: disco lleno\nRevise el espacio"
+
 
 # ============================================================
 # TASK 5: Caso crítico - Limpieza de datos derivados
