@@ -779,7 +779,7 @@ class MainWindow(ctk.CTk):
         # Tarjetas de operaciones de mantenimiento
         maint_actions = [
             ("Validar Motor", "Verifica integridad SQLite, claves foráneas, coherencia FTS5 y calidad de páginas", "✅", "secondary", self._on_validate_engine),
-            ("Reindexar Colección", "Reconstruye índice FTS5 + reprocesa OCR pendiente + valida resultado final", "🔄", "secondary", self._on_reindex_collection),
+            ("Reindexar Colección", "Reextrae lo que no tenga texto, reconstruye el índice FTS5, reprocesa OCR pendiente y valida", "🔄", "secondary", self._on_reindex_collection),
             ("Limpiar Datos Derivados", "ELIMINA textos extraídos, metadatos OCR, índice FTS5 y artefactos derivados. PDFs originales SE CONSERVAN.", "🗑️", "destructive", self._on_cleanup_requested),
         ]
 
@@ -1760,6 +1760,7 @@ class MainWindow(ctk.CTk):
 
         elif "fts_reindexed" in res_data:
             output.append("Reindexación completada:")
+            output.append(f"  Documentos reextraídos: {res_data.get('documents_reextracted', 0)}")
             output.append(f"  FTS5 rebuild: {res_data.get('fts_reindexed', 'N/A')}")
             output.append(f"  OCR procesado: {res_data.get('ocr_pages_processed', 'N/A')}")
             output.append(f"  Validación: {res_data.get('validation', 'N/A')}")

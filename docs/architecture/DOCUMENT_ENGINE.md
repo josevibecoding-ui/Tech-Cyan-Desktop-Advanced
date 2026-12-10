@@ -8,4 +8,6 @@ Contratos propuestos de `DocumentEngineAdapter`: `get_engine_status`, `scan_coll
 
 Cada operación larga devolverá DTO tipado, errores estructurados, progreso y cancelación cooperativa. No parsear stdout ni invocar CLI desde GUI.
 
+`reindex_collection` (UI «Reindexar Colección») tiene 4 etapas: reextracción de documentos sin datos derivados → rebuild FTS5 → OCR de páginas con extracción insuficiente → validación. Una página nunca extraída (`text`, `extraction_method` y `quality_status` a NULL) está pendiente de EXTRACCIÓN, no de OCR: se recupera con «Actualizar Colección» o «Reindexar Colección», nunca con «Procesar OCR Pendiente» (que solo actúa sobre páginas ya extraídas sin texto útil).
+
 Correcciones antes de GUI: crear directorios antes de abrir DB; staging para reemplazar documento modificado; añadir `__init__.py` si falta; separar servicios de CLI; parametrizar rutas/Tesseract; tests aislados. La validación actual de IDs de cita no equivale a soporte semántico. Revisar licencias PyMuPDF antes de distribuir.

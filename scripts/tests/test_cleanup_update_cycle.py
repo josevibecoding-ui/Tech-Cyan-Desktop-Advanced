@@ -110,17 +110,47 @@ def test_limpiar_derivados_luego_actualizar_restablece_indice(adapter, coleccion
 
 
 @pytest.mark.isolated
-def test_paginas_sin_estado_tras_limpiar_quedan_pendientes_ocr(adapter, coleccion):
-    """Tras limpiar, las páginas sin estado de extracción quedan pendientes de OCR.
+def test_reindex_tras_limpiar_recupera_indice_sin_ocr_masivo(adapter, coleccion, monkeypatch):
+    """Tras limpiar, «Reindexar Colección» recupera el índice SIN OCR cada página.
 
-    Sin esto, «Procesar OCR Pendiente» y «Reindexar Colección» no tienen trabajo
-    que hacer y el índice no se puede recuperar por esa vía.
+    Regresión: las páginas sin estado de extracción se contaban como pendientes
+    de OCR, así que la reindexación lanzaba un proceso Tesseract (CLI) por cada
+    página (53 páginas = 53 procesos encadenados) y la app no terminaba.
+    Una página nunca extraída está pendiente de EXTRACCIÓN, no de OCR.
     """
+    import documental.document_engine_adapter as adapter_mod
+    import documental.ocr as ocr_mod
+
+    llamadas = []
+
+    def ocr_contada(*args, **kwargs):
+        llamadas.append(kwargs.get("page_number", args[1] if len(args) > 1 else None))
+        return {
+            "text": "texto simulado",
+            "ocr_engine": "stub",
+            "ocr_language": "spa",
+            "ocr_version": "stub",
+            "error": None,
+        }
+
+    # OCR forzado disponible para detectar cualquier llamada (aunque falte Tesseract)
+    monkeypatch.setattr(adapter_mod, "is_available", lambda: True)
+    monkeypatch.setattr(ocr_mod, "ocr_pdf_page", ocr_contada)
+
     adapter.update_collection(source=coleccion, use_ocr=False)
     adapter.clean_derived_data()
 
-    pendientes = adapter.repo.get_pending_ocr_pages()
-    assert len(pendientes) == 2, pendientes
+    assert adapter.repo.get_pending_ocr_pages() == [], "ninguna página debe ser candidata a OCR"
+
+    r = adapter.reindex_collection()
+    assert r.success, r.message
+    assert "reextraídos" in r.message, r.message
+    assert r.data["documents_reextracted"] == 1, r.data
+    assert llamadas == [], f"no debe haber OCR masivo, se llamó {len(llamadas)} veces"
+
+    db_path = Path(adapter.repo.db_path)
+    assert _conteo(db_path, "SELECT COUNT(*) FROM pages WHERE text IS NOT NULL") == 2
+    assert _conteo(db_path, "SELECT COUNT(*) FROM pages_fts") == 2
 
 
 @pytest.mark.isolated

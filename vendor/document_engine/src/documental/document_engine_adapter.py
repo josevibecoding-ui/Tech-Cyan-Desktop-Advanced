@@ -2934,9 +2934,27 @@ class DocumentEngineAdapter:
 
 
 
+    def _asegurar_extraccion(self):
+        """Reextrae SOLO los documentos sin datos derivados (p. ej. tras una limpieza).
+
+        Una página sin texto ni estado de extracción está pendiente de EXTRACCIÓN,
+        no de OCR: sin texto no hay nada que indexar ni páginas a las que aplicar
+        OCR. La operación es idempotente: si no hay nada que reextraer devuelve
+        «Sin cambios».
+        """
+        try:
+            from .operations import update_collection as _update_collection
+
+            with self.repo.unit_of_work() as conn:
+                return _update_collection(self.repo, source=None, use_ocr=True, conn=conn)
+        except Exception as e:
+            logger.warning("No se pudo asegurar la extracción: %s", e)
+            return None
+
     def reindex_collection(self) -> OperationResult:
-        """Reindexación completa: rebuild FTS5 + re-OCR pendiente + validación.
-        Tres etapas independientes. Cada etapa usa su propio Unit of Work.
+        """Reindexación completa: extracción pendiente + rebuild FTS5 + re-OCR pendiente + validación.
+
+        Cuatro etapas independientes. Cada etapa usa su propio Unit of Work.
         Rollback usa sqlite3 backup API para consistencia en WAL.
         """
         # 1. Verificar backup antes de operación destructiva
@@ -2963,6 +2981,22 @@ class DocumentEngineAdapter:
             with sqlite3.connect(f"file:{backup_path}?mode=ro", uri=True) as conn:
                 if conn.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
                     raise RuntimeError("Backup no pasó integrity_check")
+
+            # Paso 0: asegurar extracción. Sin texto no hay índice que reconstruir:
+            # tras «Limpiar datos derivados» los documentos deben reextraerse.
+            extraction = self._asegurar_extraccion()
+            reextraidos = 0
+            if extraction is not None:
+                if not extraction.success:
+                    logger.warning(
+                        "Reindexación: extracción incompleta: %s", extraction.message
+                    )
+                else:
+                    reextraidos = (
+                        extraction.data.get("summary", {}).get("modificados", 0)
+                        if extraction.data
+                        else 0
+                    )
 
             # Paso 1: Reconstruir FTS5 (Unit of Work independiente)
             fts_result = self.rebuild_search_index()
@@ -2995,11 +3029,16 @@ class DocumentEngineAdapter:
             except Exception:
                 pass
 
+            mensaje = "Reindexación completada"
+            if reextraidos:
+                mensaje += f": {reextraidos} documentos reextraídos"
+
             return OperationResult.success_result(
-                "Reindexación completada",
+                mensaje,
                 {
                     "fts_reindexed": cast(int, fts_result.data.get("fts_index_rows", 0)) if fts_result.data else 0,
                     "ocr_pages_processed": len(cast(List, ocr_result.data.get("ocr_pages", []))) if ocr_result.data else 0,
+                    "documents_reextracted": reextraidos,
                     "validation": cast(Dict, validation.data) if validation.data else {},
                 },
             )
