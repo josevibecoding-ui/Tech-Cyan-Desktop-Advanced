@@ -58,6 +58,20 @@ _MAINT_BUTTON_ATTRS = {
 }
 _MAINT_BUTTON_NAMES = tuple(_MAINT_BUTTON_ATTRS.values())
 
+# Tipos de operación que registra la app en `operation_history`.
+# La clave es la etiqueta visible; el valor es el `operation_type` real que
+# guarda la app (la consulta del motor es de coincidencia exacta, por eso el
+# filtro debe traducir la etiqueta al tipo real).
+_OPS_TIPO_FILTRO = {
+    "Escanear Colección": "scan_collection",
+    "Actualizar Colección": "update_collection",
+    "Procesar OCR Pendiente": "process_pending_ocr",
+    "Reconstruir Índice": "rebuild_search_index",
+    "Validar Motor": "validate_engine",
+    "Reindexar Colección": "reindex_collection",
+    "Limpiar Datos Derivados": "clean_derived_data",
+}
+
 # ─── Tipografía (especificaciones, se crean en __init__) ───
 FONT_SPECS = {
     "app_title":    ("Segoe UI", 22, "bold"),
@@ -428,6 +442,11 @@ class MainWindow(ctk.CTk):
         ctk.CTkLabel(header, text="Panel de Control", font=self.FONTS["view_title"], text_color=COLORS["text_primary"]).grid(row=0, column=0, sticky="w")
         self.inicio_engine_status = StatusIndicator(header, "Consultando...", "processing")
         self.inicio_engine_status.grid(row=0, column=1, sticky="e")
+        # Botón icono: actualiza el estado del motor y las 4 tarjetas de Inicio
+        self.inicio_refresh_btn = ModernButton(
+            header, text="🔄", variant="ghost", command=self._on_refresh_engine_status, width=42
+        )
+        self.inicio_refresh_btn.grid(row=0, column=2, sticky="e", padx=(8, 0))
 
         # Grid de tarjetas de estado
         cards_grid = ctk.CTkFrame(frame, fg_color="transparent")
@@ -605,7 +624,6 @@ class MainWindow(ctk.CTk):
             ("Escanear Colección", "Detecta PDFs nuevos en la carpeta configurada", "📁", "primary", self._on_scan_collection),
             ("Actualizar Colección", "Procesa documentos nuevos y modificados con extracción y OCR", "🔄", "primary", self._on_update_collection),
             ("Procesar OCR Pendiente", "Aplica OCR solo a páginas sin texto digital útil", "🔤", "secondary", self._on_process_ocr),
-            ("Reconstruir Índice", "Rebuild completo del índice de búsqueda FTS5", "🔍", "secondary", self._on_rebuild_index),
         ]
 
         for i, (title, desc, icon, variant, cmd) in enumerate(actions):
@@ -898,7 +916,7 @@ class MainWindow(ctk.CTk):
     def _build_historial_conversaciones(self):
         frame = self.historial_tab_frames["conversaciones"]
         frame.grid_columnconfigure(0, weight=1)
-        frame.grid_rowconfigure(1, weight=1)
+        frame.grid_rowconfigure(2, weight=1)
 
         # Toolbar
         toolbar = ctk.CTkFrame(frame, fg_color="transparent")
@@ -909,7 +927,7 @@ class MainWindow(ctk.CTk):
         actions.pack(side="right")
         ModernButton(actions, text="🗑️ Limpiar historial", variant="destructive", command=self._historial_limpiar_conversaciones, width=160).pack(side="left", padx=4)
 
-        # Filter bar
+        # Filter bar (fila propia: si comparte fila con la lista, el ScrollableFrame la tapa)
         filter_bar = ctk.CTkFrame(frame, fg_color="transparent")
         filter_bar.grid(row=1, column=0, sticky="ew", pady=(0, 8))
         filter_bar.grid_columnconfigure(1, weight=1)
@@ -917,16 +935,11 @@ class MainWindow(ctk.CTk):
         self.historial_conv_search_entry = ctk.CTkEntry(filter_bar, placeholder_text="Filtrar por término de búsqueda...", width=200, font=self.FONTS["body_small"], fg_color=COLORS["bg_card"], border_color=COLORS["border"], text_color=COLORS["text_primary"])
         self.historial_conv_search_entry.pack(side="left", padx=4)
         self.historial_conv_search_entry.bind("<Return>", lambda e: self._historial_cargar_conversaciones())
-        # Provider filter
-        ctk.CTkLabel(filter_bar, text="Proveedor:", font=self.FONTS["body_small"], text_color=COLORS["text_secondary"]).pack(side="left", padx=(12, 4))
-        self.historial_conv_provider_filtro = ctk.CTkComboBox(filter_bar, values=["Todos", "mock", "api"], width=100, font=self.FONTS["body_small"], command=lambda _: self._historial_cargar_conversaciones())
-        self.historial_conv_provider_filtro.set("Todos")
-        self.historial_conv_provider_filtro.pack(side="left", padx=4)
         ModernButton(filter_bar, text="Aplicar", variant="primary", command=self._historial_cargar_conversaciones, width=80).pack(side="left", padx=4)
 
         # Lista de consultas
         self.historial_conv_list_frame = ctk.CTkScrollableFrame(frame, fg_color=COLORS["bg_secondary"], border_width=1, border_color=COLORS["border"], corner_radius=10)
-        self.historial_conv_list_frame.grid(row=1, column=0, sticky="nsew")
+        self.historial_conv_list_frame.grid(row=2, column=0, sticky="nsew")
         self.historial_conv_list_frame.grid_columnconfigure(0, weight=1)
 
         self._historial_cargar_conversaciones()
@@ -971,7 +984,7 @@ class MainWindow(ctk.CTk):
         filtros = ctk.CTkFrame(toolbar, fg_color="transparent")
         filtros.grid(row=0, column=1, sticky="e")
         ctk.CTkLabel(filtros, text="Filtrar:", font=self.FONTS["body_small"], text_color=COLORS["text_secondary"]).pack(side="left", padx=4)
-        self.historial_ops_tipo_filtro = ctk.CTkComboBox(filtros, values=["Todas", "scan", "update", "ocr", "rebuild", "validate", "reindex", "clean"], width=140, font=self.FONTS["body_small"], command=lambda _: self._historial_cargar_operaciones())
+        self.historial_ops_tipo_filtro = ctk.CTkComboBox(filtros, values=["Todas"] + list(_OPS_TIPO_FILTRO), width=180, font=self.FONTS["body_small"], command=lambda _: self._historial_cargar_operaciones())
         self.historial_ops_tipo_filtro.set("Todas")
         self.historial_ops_tipo_filtro.pack(side="left", padx=4)
         # Separador visual
@@ -1393,9 +1406,6 @@ class MainWindow(ctk.CTk):
 
     def _on_process_ocr(self):
         self._run_processing("process_pending_ocr", "Procesar OCR Pendiente", lambda: self.adapter.process_pending_ocr())
-
-    def _on_rebuild_index(self):
-        self._run_processing("rebuild_search_index", "Reconstruir Índice", self.adapter.rebuild_search_index)
 
     def _run_processing(self, op_key: str, title: str, func):
         with operation_log(logger, "procesamiento", op_key=op_key, title=title):
@@ -2433,15 +2443,12 @@ class MainWindow(ctk.CTk):
                 
                 # Client-side filtering
                 query_filter = self.historial_conv_search_entry.get().strip().lower() if hasattr(self, 'historial_conv_search_entry') else ""
-                provider_filtro = self.historial_conv_provider_filtro.get() if hasattr(self, 'historial_conv_provider_filtro') else "Todos"
-                historial_logger.debug(f"Filtros aplicados - query: '{query_filter}', provider: '{provider_filtro}'")
-                
+                historial_logger.debug(f"Filtro aplicado - query: '{query_filter}'")
+
                 if query_filter:
                     sessions = [s for s in sessions if query_filter in s.get("title", "").lower()]
-                if provider_filtro != "Todos":
-                    sessions = [s for s in sessions if s.get("provider_mode") == provider_filtro]
-                
-                historial_logger.info(f"Historial filtrado: {len(sessions)} conversaciones mostradas (query_filter='{query_filter}', provider='{provider_filtro}')")
+
+                historial_logger.info(f"Historial filtrado: {len(sessions)} conversaciones mostradas (query_filter='{query_filter}')")
                 
                 if not sessions:
                     historial_logger.info("No hay conversaciones para mostrar (vacío tras filtros)")
@@ -3021,7 +3028,8 @@ class MainWindow(ctk.CTk):
                         widget.destroy()
                         break
             tipo_filtro = self.historial_ops_tipo_filtro.get()
-            tipo = None if tipo_filtro == "Todas" else tipo_filtro
+            # Traducir la etiqueta visible al operation_type real que guarda la app
+            tipo = _OPS_TIPO_FILTRO.get(tipo_filtro)
             loading = None
             if not append:
                 loading = ctk.CTkLabel(self.historial_ops_frame, text="Cargando...", font=self.FONTS["body"], text_color=COLORS["text_secondary"])

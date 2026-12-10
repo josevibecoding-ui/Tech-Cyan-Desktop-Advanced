@@ -751,6 +751,21 @@ def test_b3_inicio_03_acciones_rapidas_navegan():
     ctx.teardown()
 
 
+def test_b3_inicio_04_boton_icono_actualiza_estado():
+    """B3-INICIO-04: el botón icono de la cabecera de Inicio dispara la actualización de estado."""
+    ctx = TestContext()
+    ctx.setup()
+
+    assert ctx.app.inicio_refresh_btn is not None
+
+    # Al pulsar el botón se solicita el estado del motor (las tarjetas se
+    # actualizan con el resultado, cubierto en B3-INICIO-02)
+    ctx.app._refresh_engine_status = Mock()
+    ctx.app.inicio_refresh_btn.invoke()
+    ctx.app._refresh_engine_status.assert_called_once()
+    ctx.teardown()
+
+
 # ============================================================
 # 3. VISTA DOCUMENTOS
 # ============================================================
@@ -995,15 +1010,20 @@ def test_b3_proc_04_ocr_pendiente_llama_adapter():
     ctx.teardown()
 
 
-def test_b3_proc_05_rebuild_index_llama_adapter():
-    """B3-PROC-05: Acción 'Reconstruir Índice' llama adapter.rebuild_search_index."""
+def test_b3_proc_05_rebuild_index_eliminada_delegada_a_mantenimiento():
+    """B3-PROC-05: 'Reconstruir Índice' ya no está en Procesamiento; lo cubre Mantenimiento."""
     ctx = TestContext()
     ctx.setup()
 
-    ctx.app._on_rebuild_index()
-    ctx.app._process_job_queue()
+    # La acción se eliminó de la vista de Procesamiento
+    assert not hasattr(ctx.app, "_on_rebuild_index")
+    titulos = list(ctx.app._proc_buttons.keys())
+    assert "Reconstruir Índice" not in titulos
+    assert titulos == ["Escanear Colección", "Actualizar Colección", "Procesar OCR Pendiente"]
 
-    assert ctx.adapter.last_operation == "rebuild_search_index"
+    # La reconstrucción del índice sigue disponible desde Mantenimiento
+    ctx.app._on_reindex_collection()
+    assert ctx.adapter.last_operation == "reindex_collection"
     ctx.teardown()
 
 
@@ -1348,7 +1368,6 @@ def test_b3_comm_04_todo_via_adapter():
         ("_on_scan_collection", "scan_collection"),
         ("_on_update_collection", "update_collection"),
         ("_on_process_ocr", "process_pending_ocr"),
-        ("_on_rebuild_index", "rebuild_search_index"),
         ("_on_validate_engine", "validate_engine"),
         ("_on_reindex_collection", "reindex_collection"),
         ("_on_cleanup_requested", "clean_derived_data"),
@@ -1565,10 +1584,6 @@ def test_b3_p2_t1_01_loading_state_during_processing():
     # OCR
     ctx.app._on_process_ocr()
     assert ctx.app.proc_status.text == "Iniciando Procesar OCR Pendiente..."
-
-    # Rebuild
-    ctx.app._on_rebuild_index()
-    assert ctx.app.proc_status.text == "Iniciando Reconstruir Índice..."
 
     ctx.teardown()
 
@@ -1948,7 +1963,7 @@ def test_b3_historial_11_tab_c_cargar_operaciones():
 
 
 def test_b3_historial_12_tab_c_filtrar_por_tipo():
-    """B3-HIST-12-C: Tab Operaciones - filtrar por tipo de operación."""
+    """B3-HIST-12-C: Tab Operaciones - filtrar por tipo de operación real."""
     ctx = TestContext()
     ctx.setup()
 
@@ -1958,12 +1973,61 @@ def test_b3_historial_12_tab_c_filtrar_por_tipo():
     # Mock history_service get_operation_history
     ctx.app.history_service.get_operation_history = Mock(return_value=[])
 
-    # Cambiar filtro a "scan"
-    ctx.app.historial_ops_tipo_filtro.set("scan")
+    # Cambiar filtro a la etiqueta de "Escanear Colección"
+    ctx.app.historial_ops_tipo_filtro.set("Escanear Colección")
     ctx.app._historial_cargar_operaciones()
 
-    # Verificar que se llamó con operation_type="scan" (paginación: limit=50, offset=0)
-    ctx.app.history_service.get_operation_history.assert_called_with(operation_type="scan", limit=50, offset=0)
+    # Verificar que se llamó con el operation_type real que registra la app
+    # (paginación: limit=50, offset=0)
+    ctx.app.history_service.get_operation_history.assert_called_with(operation_type="scan_collection", limit=50, offset=0)
+    ctx.teardown()
+
+
+def test_b3_historial_12b_tab_c_filtro_todas_sin_tipo():
+    """B3-HIST-12-C: 'Todas' no restringe por tipo (operation_type=None)."""
+    ctx = TestContext()
+    ctx.setup()
+
+    ctx.app._switch_view("historial")
+    ctx.app._switch_historial_tab("operaciones")
+    ctx.app.history_service.get_operation_history = Mock(return_value=[])
+
+    ctx.app.historial_ops_tipo_filtro.set("Todas")
+    ctx.app._historial_cargar_operaciones()
+
+    ctx.app.history_service.get_operation_history.assert_called_with(operation_type=None, limit=50, offset=0)
+    ctx.teardown()
+
+
+def test_b3_historial_13_tab_a_filtro_consultas_visible_y_funcional():
+    """B3-HIST-13-A: el filtro de Consultas tiene fila propia (no tapado) y filtra por texto."""
+    import inspect
+
+    ctx = TestContext()
+    ctx.setup()
+
+    # 1) Layout: la barra de filtro y la lista no comparten celda (el
+    #    ScrollableFrame de la lista tapaba la barra) y no queda filtro por
+    #    proveedor: la barra es la misma que en la pestaña Búsquedas.
+    source = inspect.getsource(MainWindow._build_historial_conversaciones)
+    assert "filter_bar.grid(row=1" in source
+    assert "self.historial_conv_list_frame.grid(row=2" in source
+    assert "historial_conv_provider_filtro" not in source
+
+    # 2) Comportamiento: el filtro por texto se aplica al título de la consulta
+    ctx.app.history_service.get_conversation_sessions = Mock(return_value=[
+        {"session_id": "s1", "title": "consulta sobreCondicionamiento", "message_count": 1},
+        {"session_id": "s2", "title": "otra pregunta", "message_count": 1},
+    ])
+    ctx.app.historial_conv_search_entry = MockCTkEntry()
+    ctx.app.historial_conv_search_entry.insert(0, "condicionamiento")
+    ctx.app._crear_conversacion_item = Mock()
+
+    ctx.app._historial_cargar_conversaciones()
+
+    assert ctx.app._crear_conversacion_item.call_count == 1
+    creada = ctx.app._crear_conversacion_item.call_args[0][0]
+    assert creada["session_id"] == "s1"
     ctx.teardown()
 
 
