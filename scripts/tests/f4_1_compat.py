@@ -38,8 +38,11 @@ def run_maintenance(obj, operation, confirmed=False):
 
 
 def display_result(obj, data):
-    """Contrato antiguo -> `_display_maintenance_result` real (tupla de 3)."""
+    """Contrato antiguo -> `_display_maintenance_result` real (tupla de 4)."""
     if len(data) == 2:
         operation, result = data
-        data = (operation, DISPLAY_NAMES.get(operation, operation), result)
+        data = (operation, DISPLAY_NAMES.get(operation, operation), result, None)
+    elif len(data) == 3:
+        operation, display_name, result = data
+        data = (operation, display_name, result, None)
     return MainWindow._display_maintenance_result(obj, data)

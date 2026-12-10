@@ -1005,7 +1005,7 @@ def test_b3r4_flags_cleanup_on_success_error_close():
     mock_result.success = True
     mock_result.message = "OK"
     mock_result.data = {}
-    obj._job_queue.put(("maintenance_result", ("clean_derived_data", "Limpieza", mock_result)))
+    obj._job_queue.put(("maintenance_result", ("clean_derived_data", "Limpieza", mock_result, None)))
     obj._job_queue.put(("error", "Error test"))
     obj._process_job_queue()
     
@@ -1022,7 +1022,7 @@ def test_b3r4_flags_cleanup_on_success_error_close():
     })
     obj.maintenance_result.reset_mock()
     obj.sidebar_status.reset_mock()
-    obj._job_queue.put(("maintenance_result", ("clean_derived_data", "Limpieza", mock_result)))
+    obj._job_queue.put(("maintenance_result", ("clean_derived_data", "Limpieza", mock_result, None)))
     obj._job_queue.put(("error", "Error test"))
     obj._process_job_queue()
     
