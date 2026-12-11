@@ -17,7 +17,8 @@
   },
 
   "plugins": [
-    "@dietrichgebert/ponytail"
+    "@dietrichgebert/ponytail",
+    "opencode-planning-with-files@1.2.3"
   ],
 
   "compaction": {

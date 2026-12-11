@@ -179,70 +179,12 @@ Si las skills no están instaladas o disponibles, no inventar ni simular su util
 
 **Límite unificado de skills:** El límite de "máximo 2 skills por tarea" (AGENTS.md §134) aplica a la **suma total** de skills de proyecto (`.opencode/skills/`) y skills de Superpowers (plugin MCP). No se pueden cargar 2 de proyecto + 2 de Superpowers = 4; el total combinado no debe exceder 2.
 
-## Integración de planning-with-files
-
-La skill `planning-with-files` (instalada en `.opencode/skills/planning-with-files/` + plugin nativo `opencode-planning-with-files`) provee **planificación persistente basada en archivos** para tareas de complejidad suficiente (multi-fase, investigación, implementación con dependencias, auditorías documentales).
-
-### Cuándo usarla
-- **SÍ**: Tareas multi-fase, investigación, implementación con dependencias, auditorías documentales — donde la planificación persistente aporte valor.
-- **NO**: Preguntas simples, edición single-file, lookups rápidos, tareas de bajo alcance.
-
-### Procedimiento general (respetar sin imponer cantidad fija de fases)
-
-1. **Iniciar**: `pwf_init --name=<slug> --mode=gated`  
-   Crea `.planning/YYYY-MM-DD-<slug>/` con 3 archivos obligatorios: `task_plan.md`, `findings.md`, `progress.md`.
-
-2. **Planificar**: Completar `task_plan.md`  
-   - `## Goal` (1 frase)  
-   - `## Phases`: definir las fases necesarias según complejidad y alcance; usar checkboxes y estados `pending|in_progress|complete` conforme al formato validado por la skill (`check-complete.sh --validate`).  
-   - `## Key Questions`, `## Decisions Made`, `## Errors Encountered`.
-
-3. **Ejecutar y registrar**:  
-   - `findings.md`: Hallazgos, decisiones técnicas, issues, recursos (actualizar tras cada descubrimiento — "Regla 2-acciones").  
-   - `progress.md`: Log cronológico, Test Results (tabla comando/esperado/real/status), Error Log, 5-Question Reboot Check al final de sesión.  
-   - Actualizar `task_plan.md` tras cada fase: checkboxes `[x]`, `Status: complete`, `## Next Step`.
-
-4. **Cerrar y archivar**:  
-   - Verificar `pwf_check` → todas las fases definidas en `complete`.  
-   - Generar informe en `docs/audits/` o `docs/informes/` (Plan ≠ Informe; el informe es histórico/evidencia).  
-   - **Archivar solo con autorización explícita del usuario**: `set-active-plan.ps1 -Archive <plan_id> -Yes`. La finalización de fases no autoriza archivado automático. Plan se mueve a `.planning/.archive/`.
-
-### Herramientas nativas verificadas (Plugin OpenCode)
-- `pwf_init` (name, mode=gated|autonomous) — Crea plan  
-- `pwf_status` — Resume plan activo  
-- `pwf_check` — Verifica completitud fases
-
-### Archivos operativos obligatorios (3, no más)
-| Archivo | Propósito | Cuándo actualizar |
-|---------|-----------|-----------------|
-| `task_plan.md` | Fases, Goal, Next Step, Decisions, Errors | Tras cada fase (checkboxes, Status, Next Step) |
-| `findings.md` | Hallazgos, decisiones, issues, recursos | Tras cada descubrimiento (Regla 2-acciones) |
-| `progress.md` | Log, Test Results, Error Log, 5-Question Reboot | Continuo; 5-Question al final de sesión |
-
-### Separación de tipos documentales (invariante)
-| Tipo | Ejemplos | Ubicación | Persistencia |
-|------|----------|-----------|--------------|
-| Normativa | AGENTS.md, FRONTEND.md, BACKEND.md, TESTS.md, ADRs | Raíz / `docs/decisions/` | Permanente |
-| Técnica | ARCHITECTURE.md, DATA_MODEL.md, QUALITY_AND_TESTING.md | `docs/architecture/`, `docs/development/` | Permanente |
-| Planificación operativa | `task_plan.md`, `findings.md`, `progress.md` | `.planning/YYYY-MM-DD-<slug>/` | Temporal, archivable |
-| Informes históricos | `P0_*.md`, `P1_*.md`, `F4-2_*.md` | `docs/audits/`, `docs/informes/` | Permanente, inmutable |
-
-### Invariantes (no negociables)
-- **Plan ≠ Informe**. Plan = operacional/táctico (`.planning/`); Informe = histórico/evidencia (`docs/audits/`).  
-- **No modificar informes históricos** retroactivamente.  
-- **Cambios normativos** (AGENTS.md, FRONTEND.md, TESTS.md, ADRs) requieren autorización usuario (AGENTS.md §14).  
-- **Máximo 2 skills TOTALES por tarea** (incluye planning-with-files si se usa como skill).  
-- **No duplicar** archivos de planificación; un plan por tarea compleja; reusar plan existente si retoma misma tarea.
-
-> **Detalles de scripts, argumentos, formatos y recuperación** (`init-session`, `check-complete`, `set-active-plan`, `resolve-plan-dir`, `session-catchup`, `gate-stop`, `inject-plan`, `ledger-summary`, `skill-hook`) permanecen en la skill especializada (`.opencode/skills/planning-with-files/`). AGENTS.md establece cuándo usar la planificación, sus invariantes y el procedimiento general.
-
 ## Compatibilidad con Ponytail
 Ponytail aplica YAGNI a nivel de código. Pero antes de escribir cualquier
 script nuevo, verificar si el CLI del motor ya cubre la función
 (ver §Prevención de artefactos innecesarios). Si el CLI cubre, no crear script,
 aunque Ponytail sugiera una solución mínima.
 
-**Compatibilidad con planning-with-files:** Ponytail aplica YAGNI a código; planning-with-files a planificación. Usar ambos sin duplicar artefactos.
 
 ## Memoria persistente (Engram)
 - Tras una compactación o reset de contexto: llamar `mem_context` para
